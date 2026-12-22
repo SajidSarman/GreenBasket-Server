@@ -5,7 +5,7 @@ export async function connectDatabase(mongoUri: string): Promise<void> {
     return;
   }
 
-  await mongoose.connect(mongoUri);
+  await mongoose.connect(mongoUri, { dbName: 'GreenBasket-DB' });
 }
 
 export async function disconnectDatabase(): Promise<void> {
