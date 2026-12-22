@@ -63,14 +63,16 @@ Base URL:
 /api/v1
 ```
 
-The frontend sends a short-lived Better Auth JWT bearer token for protected requests:
+The frontend sends a short-lived Better Auth JWT bearer token for protected requests. The planned integration uses the [documented Better Auth JWT plugin](https://www.better-auth.com/docs/plugins/jwt) (`jwt()` server plugin and `jwtClient()` client plugin); the frontend obtains the token through `authClient.token()`:
 
 ```http
 Authorization: Bearer <token>
 Content-Type: application/json
 ```
 
-The backend verifies the token signature, issuer, audience, expiry, subject, and allowed algorithm. It maps the subject to the authoritative backend user record. The backend, not the frontend, decides role and manager/store authorization.
+The authentication service uses the same `BETTER_AUTH_URL` environment variable in the frontend and backend. With Better Auth's default auth path, the JWKS endpoint is `{BETTER_AUTH_URL}/api/auth/jwks`. The expected issuer and audience are both the exact base URL; tokens must have valid `iat`, `exp`, and `sub` claims, use `EdDSA` (Ed25519), and have a maximum lifetime of 15 minutes. These are the documented JWT plugin defaults; if the frontend changes the issuer, audience, signing algorithm, expiration, or JWKS path, update this contract and backend configuration together before deployment.
+
+The backend verifies the signature against the remote JWKS and enforces the issuer, audience, expiry, subject, and algorithm. It maps only the verified `sub` to `User.authSubject`. It ignores role and user ID claims; the backend user record is authoritative for role, status, and manager/store authorization.
 
 All successful and error bodies use JSON:
 
@@ -123,7 +125,10 @@ All successful and error bodies use JSON:
 | `INSUFFICIENT_STOCK` | 422 |
 | `INVALID_ORDER_STATUS` | 422 |
 | `MANAGER_PENDING` | 403 |
+| `ACCOUNT_PENDING` | 403 |
 | `USER_DISABLED` | 403 |
+| `USER_NOT_REGISTERED` | 403 |
+| `AUTH_PROVIDER_UNAVAILABLE` | 503 |
 | `PAYMENT_SIGNATURE_INVALID` | 400 |
 | `RATE_LIMITED` | 429 |
 | `INTERNAL_ERROR` | 500 |
@@ -462,7 +467,7 @@ The backend and frontend may proceed in parallel after this contract.
 
 The following decisions are intentionally deferred rather than invented in this contract:
 
-1. Exact Better Auth issuer, audience, and JWKS or JWT plugin configuration must be confirmed against the installed frontend Better Auth version.
+1. The frontend must confirm its pinned Better Auth version uses the documented JWT plugin defaults captured above; this backend repository does not contain the frontend Better Auth package.
 2. Final initial order and payment state names and allowed transitions must be selected during Part 05/06.
 3. The exact Stripe mode should be test by default; final provider request may use Checkout Session or PaymentIntent, not both.
 4. MongoDB deployment topology determines whether transactions are available.

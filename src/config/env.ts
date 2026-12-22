@@ -1,10 +1,11 @@
 export interface EnvironmentConfig {
   mongoUri: string;
+  betterAuthBaseUrl: string;
   port: number;
   nodeEnv: 'development' | 'test' | 'production';
 }
 
-function readRequiredString(name: 'MONGODB_URI'): string {
+function readRequiredString(name: 'MONGODB_URI' | 'BETTER_AUTH_URL'): string {
   const value = process.env[name]?.trim();
 
   if (!value) {
@@ -12,6 +13,29 @@ function readRequiredString(name: 'MONGODB_URI'): string {
   }
 
   return value;
+}
+
+function readBetterAuthBaseUrl(nodeEnv: EnvironmentConfig['nodeEnv']): string {
+  const value = readRequiredString('BETTER_AUTH_URL');
+
+  try {
+    const url = new URL(value);
+    if (
+      (url.protocol !== 'https:' && url.protocol !== 'http:') ||
+      url.username ||
+      url.password ||
+      url.pathname !== '/' ||
+      url.search ||
+      url.hash ||
+      (nodeEnv === 'production' && url.protocol !== 'https:')
+    ) {
+      throw new Error();
+    }
+
+    return url.origin;
+  } catch {
+    throw new Error('Invalid environment variable: BETTER_AUTH_URL');
+  }
 }
 
 function readPort(): number {
@@ -41,9 +65,12 @@ function readNodeEnv(): EnvironmentConfig['nodeEnv'] {
 }
 
 export function getEnvironmentConfig(): EnvironmentConfig {
+  const nodeEnv = readNodeEnv();
+
   return {
     mongoUri: readRequiredString('MONGODB_URI'),
+    betterAuthBaseUrl: readBetterAuthBaseUrl(nodeEnv),
     port: readPort(),
-    nodeEnv: readNodeEnv(),
+    nodeEnv,
   };
 }

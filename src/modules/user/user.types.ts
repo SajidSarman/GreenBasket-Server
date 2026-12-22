@@ -1,0 +1,14 @@
+export const USER_ROLES = ['customer', 'manager', 'admin'] as const;
+export type UserRole = (typeof USER_ROLES)[number];
+
+export const USER_STATUSES = ['pending', 'active', 'disabled'] as const;
+export type UserStatus = (typeof USER_STATUSES)[number];
+
+export interface AuthenticatedUser {
+  id: string;
+  role: UserRole;
+  status: UserStatus;
+  storeId?: string;
+}
+
+export type AuthenticatedUserRecord = AuthenticatedUser;
