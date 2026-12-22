@@ -6,7 +6,7 @@ function readRequiredString(name) {
     return value;
 }
 function readBetterAuthBaseUrl(nodeEnv) {
-    const value = readRequiredString('BETTER_AUTH_BASE_URL');
+    const value = readRequiredString('BETTER_AUTH_URL');
     try {
         const url = new URL(value);
         if ((url.protocol !== 'https:' && url.protocol !== 'http:') ||
@@ -21,7 +21,7 @@ function readBetterAuthBaseUrl(nodeEnv) {
         return url.origin;
     }
     catch {
-        throw new Error('Invalid environment variable: BETTER_AUTH_BASE_URL');
+        throw new Error('Invalid environment variable: BETTER_AUTH_URL');
     }
 }
 function readPort() {

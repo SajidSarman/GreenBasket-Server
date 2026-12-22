@@ -4,8 +4,14 @@ import type { Server } from 'node:http';
 import express from 'express';
 import { exportJWK, generateKeyPair, SignJWT } from 'jose';
 import { createAuthenticate } from './authenticate.js';
+import {
+  managerOwnsStore,
+  requireAdmin,
+  requireCustomer,
+  requireManager,
+} from './authorize.js';
 import type { AuthenticatedUserRecord } from '../modules/user/user.types.js';
-import { sendSuccess } from '../utils/apiResponse.js';
+import { sendError, sendSuccess } from '../utils/apiResponse.js';
 
 let server: Server;
 let baseUrl: string;
@@ -22,6 +28,13 @@ before(async () => {
 
   users = new Map([
     ['identity-user-1', { id: 'backend-user-1', role: 'customer', status: 'active' }],
+    ['identity-manager', {
+      id: 'backend-manager',
+      role: 'manager',
+      status: 'active',
+      storeId: 'assigned-store',
+    }],
+    ['identity-admin', { id: 'backend-admin', role: 'admin', status: 'active' }],
   ]);
 
   const testApp = express();
@@ -45,6 +58,21 @@ before(async () => {
     }),
     (req, res) => sendSuccess(res, req.authUser),
   );
+  const authenticate = createAuthenticate({
+    authBaseUrl: baseUrl,
+    findUserBySubject: async (subject) => users.get(subject) ?? null,
+  });
+  testApp.get('/customer-only', authenticate, requireCustomer, (_req, res) => sendSuccess(res, { access: 'customer' }));
+  testApp.get('/admin-only', authenticate, requireAdmin, (_req, res) => sendSuccess(res, { access: 'admin' }));
+  testApp.get('/manager/stores/:storeId', authenticate, requireManager, (req, res) => {
+    const storeId = req.params.storeId;
+    if (typeof storeId !== 'string' || !managerOwnsStore(req, storeId)) {
+      sendError(res, 403, 'FORBIDDEN', 'You are not allowed to access this store.');
+      return;
+    }
+
+    sendSuccess(res, { storeId: req.authUser?.storeId });
+  });
 });
 
 after(async () => {
@@ -179,4 +207,52 @@ test('rejects pending and disabled backend users', async () => {
     assert.equal(response.status, 403);
     assert.equal(body.error.code, expectedCode);
   }
+});
+
+test('rejects a customer from an admin-only route', async () => {
+  const token = await createToken();
+  const response = await fetch(`${baseUrl}/admin-only`, {
+    headers: { authorization: `Bearer ${token}` },
+  });
+
+  assert.equal(response.status, 403);
+  assert.equal((await response.json()).error.code, 'FORBIDDEN');
+});
+
+test('active customer and admin identities pass their role guards', async () => {
+  const customerToken = await createToken();
+  const customerResponse = await fetch(`${baseUrl}/customer-only`, {
+    headers: { authorization: `Bearer ${customerToken}` },
+  });
+  const adminToken = await createToken({ subject: 'identity-admin' });
+  const adminResponse = await fetch(`${baseUrl}/admin-only`, {
+    headers: { authorization: `Bearer ${adminToken}` },
+  });
+
+  assert.equal(customerResponse.status, 200);
+  assert.equal(adminResponse.status, 200);
+});
+
+test('manager store access is limited to the assigned backend store', async () => {
+  const token = await createToken({ subject: 'identity-manager' });
+  const response = await fetch(`${baseUrl}/manager/stores/another-store`, {
+    headers: {
+      authorization: `Bearer ${token}`,
+      'content-type': 'application/json',
+    },
+    method: 'GET',
+  });
+
+  assert.equal(response.status, 403);
+  assert.equal((await response.json()).error.code, 'FORBIDDEN');
+});
+
+test('manager store scope ignores client-supplied storeId values', async () => {
+  const token = await createToken({ subject: 'identity-manager' });
+  const response = await fetch(`${baseUrl}/manager/stores/assigned-store?storeId=another-store`, {
+    headers: { authorization: `Bearer ${token}` },
+  });
+
+  assert.equal(response.status, 200);
+  assert.deepEqual((await response.json()).data, { storeId: 'assigned-store' });
 });
