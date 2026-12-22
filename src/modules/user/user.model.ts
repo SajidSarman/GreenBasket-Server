@@ -6,7 +6,7 @@ export interface UserRecord {
   authSubject: string;
   name: string;
   email: string;
-  photoUrl?: string;
+  photoUrl?: string | null;
   role: UserRole;
   status: UserStatus;
   storeId?: mongoose.Types.ObjectId;

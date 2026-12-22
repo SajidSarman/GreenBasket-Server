@@ -1,5 +1,5 @@
 import 'dotenv/config';
-import { app } from './app.js';
+import { createApp } from './app.js';
 import { disconnectDatabase, connectDatabase } from './config/db.js';
 import { getEnvironmentConfig } from './config/env.js';
 import type { Server } from 'node:http';
@@ -12,6 +12,7 @@ async function start(): Promise<void> {
 
   await connectDatabase(config.mongoUri);
 
+  const app = createApp({ authBaseUrl: config.betterAuthBaseUrl });
   server = app.listen(config.port, () => {
     console.log(`Server listening on port ${config.port}`);
   });

@@ -4,6 +4,11 @@ import type { Server } from 'node:http';
 import express from 'express';
 import { exportJWK, generateKeyPair, SignJWT } from 'jose';
 import { createAuthenticate } from './authenticate.js';
+import { createUserRouter } from '../modules/user/user.route.js';
+import type {
+  UserProfile,
+  UserProfileRepository,
+} from '../modules/user/user.controller.js';
 import {
   managerOwnsStore,
   requireAdmin,
@@ -17,6 +22,7 @@ let server: Server;
 let baseUrl: string;
 let privateKey: Awaited<ReturnType<typeof generateKeyPair>>['privateKey'];
 let users: Map<string, AuthenticatedUserRecord>;
+let profiles: Map<string, UserProfile>;
 
 before(async () => {
   const { privateKey: signingKey, publicKey } = await generateKeyPair('EdDSA');
@@ -28,6 +34,8 @@ before(async () => {
 
   users = new Map([
     ['identity-user-1', { id: 'backend-user-1', role: 'customer', status: 'active' }],
+    ['pending-manager', { id: 'backend-pending-manager', role: 'manager', status: 'pending' }],
+    ['disabled-customer', { id: 'backend-disabled', role: 'customer', status: 'disabled' }],
     ['identity-manager', {
       id: 'backend-manager',
       role: 'manager',
@@ -36,8 +44,32 @@ before(async () => {
     }],
     ['identity-admin', { id: 'backend-admin', role: 'admin', status: 'active' }],
   ]);
+  profiles = new Map([
+    ['backend-user-1', {
+      name: 'Customer Name',
+      email: 'customer@example.invalid',
+      photoUrl: null,
+      role: 'customer',
+      status: 'active',
+    }],
+    ['backend-pending-manager', {
+      name: 'Pending Manager',
+      email: 'pending@example.invalid',
+      photoUrl: null,
+      role: 'manager',
+      status: 'pending',
+    }],
+    ['backend-disabled', {
+      name: 'Disabled Customer',
+      email: 'disabled@example.invalid',
+      photoUrl: null,
+      role: 'customer',
+      status: 'disabled',
+    }],
+  ]);
 
   const testApp = express();
+  testApp.use(express.json());
   testApp.get('/api/auth/jwks', (_req, res) => res.json({ keys: [publicJwk] }));
   server = await new Promise<Server>((resolve) => {
     const listeningServer = testApp.listen(0, () => resolve(listeningServer));
@@ -49,6 +81,30 @@ before(async () => {
   }
 
   baseUrl = `http://127.0.0.1:${address.port}`;
+
+  const profileRepository: UserProfileRepository = {
+    async findProfileById(id) {
+      return profiles.get(id) ?? null;
+    },
+    async updateActiveProfileById(id, updates) {
+      const profile = profiles.get(id);
+      if (!profile || profile.status !== 'active') {
+        return null;
+      }
+
+      const updatedProfile = { ...profile, ...updates };
+      profiles.set(id, updatedProfile);
+      return updatedProfile;
+    },
+  };
+  testApp.use(
+    '/api/v1/users',
+    createUserRouter({
+      authBaseUrl: baseUrl,
+      findUserBySubject: async (subject) => users.get(subject) ?? null,
+      profileRepository,
+    }),
+  );
 
   testApp.get(
     '/protected',
@@ -183,17 +239,6 @@ test('rejects identities without an active backend user record', async () => {
 });
 
 test('rejects pending and disabled backend users', async () => {
-  users.set('pending-manager', {
-    id: 'backend-manager',
-    role: 'manager',
-    status: 'pending',
-  });
-  users.set('disabled-customer', {
-    id: 'backend-disabled',
-    role: 'customer',
-    status: 'disabled',
-  });
-
   for (const [subject, expectedCode] of [
     ['pending-manager', 'MANAGER_PENDING'],
     ['disabled-customer', 'USER_DISABLED'],
@@ -206,6 +251,112 @@ test('rejects pending and disabled backend users', async () => {
 
     assert.equal(response.status, 403);
     assert.equal(body.error.code, expectedCode);
+  }
+});
+
+test('GET /api/v1/users/me returns profiles for active, pending, and disabled users', async () => {
+  const expectedProfiles = [
+    ['identity-user-1', profiles.get('backend-user-1')],
+    ['pending-manager', profiles.get('backend-pending-manager')],
+    ['disabled-customer', profiles.get('backend-disabled')],
+  ] as const;
+
+  for (const [subject, expectedProfile] of expectedProfiles) {
+    const token = await createToken({ subject });
+    const response = await fetch(`${baseUrl}/api/v1/users/me`, {
+      headers: { authorization: `Bearer ${token}` },
+    });
+
+    assert.equal(response.status, 200);
+    assert.deepEqual((await response.json()).data, expectedProfile);
+  }
+});
+
+test('GET and PATCH /api/v1/users/me require a registered bearer identity', async () => {
+  const getResponse = await fetch(`${baseUrl}/api/v1/users/me`);
+  const patchResponse = await fetch(`${baseUrl}/api/v1/users/me`, {
+    method: 'PATCH',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify({ name: 'Updated Name' }),
+  });
+
+  assert.equal(getResponse.status, 401);
+  assert.equal(patchResponse.status, 401);
+});
+
+test('PATCH /api/v1/users/me updates only name and photoUrl for active users', async () => {
+  const token = await createToken();
+  const response = await fetch(`${baseUrl}/api/v1/users/me`, {
+    method: 'PATCH',
+    headers: {
+      authorization: `Bearer ${token}`,
+      'content-type': 'application/json',
+    },
+    body: JSON.stringify({
+      name: '  Updated Customer  ',
+      photoUrl: 'https://images.example.invalid/profile.jpg',
+    }),
+  });
+
+  assert.equal(response.status, 200);
+  assert.deepEqual((await response.json()).data, {
+    name: 'Updated Customer',
+    email: 'customer@example.invalid',
+    photoUrl: 'https://images.example.invalid/profile.jpg',
+    role: 'customer',
+    status: 'active',
+  });
+
+  const nameOnlyResponse = await fetch(`${baseUrl}/api/v1/users/me`, {
+    method: 'PATCH',
+    headers: {
+      authorization: `Bearer ${token}`,
+      'content-type': 'application/json',
+    },
+    body: JSON.stringify({ name: 'Name Only Update' }),
+  });
+
+  assert.equal(nameOnlyResponse.status, 200);
+  assert.deepEqual((await nameOnlyResponse.json()).data, {
+    name: 'Name Only Update',
+    email: 'customer@example.invalid',
+    photoUrl: 'https://images.example.invalid/profile.jpg',
+    role: 'customer',
+    status: 'active',
+  });
+
+  const rejectedResponse = await fetch(`${baseUrl}/api/v1/users/me`, {
+    method: 'PATCH',
+    headers: {
+      authorization: `Bearer ${token}`,
+      'content-type': 'application/json',
+    },
+    body: JSON.stringify({ name: 'Changed', role: 'admin' }),
+  });
+
+  assert.equal(rejectedResponse.status, 400);
+  assert.equal((await rejectedResponse.json()).error.code, 'VALIDATION_ERROR');
+  assert.equal(profiles.get('backend-user-1')?.role, 'customer');
+  assert.equal(profiles.get('backend-user-1')?.name, 'Name Only Update');
+});
+
+test('PATCH /api/v1/users/me rejects pending and disabled users', async () => {
+  for (const [subject, expectedCode] of [
+    ['pending-manager', 'MANAGER_PENDING'],
+    ['disabled-customer', 'USER_DISABLED'],
+  ]) {
+    const token = await createToken({ subject });
+    const response = await fetch(`${baseUrl}/api/v1/users/me`, {
+      method: 'PATCH',
+      headers: {
+        authorization: `Bearer ${token}`,
+        'content-type': 'application/json',
+      },
+      body: JSON.stringify({ name: 'Must not change' }),
+    });
+
+    assert.equal(response.status, 403);
+    assert.equal((await response.json()).error.code, expectedCode);
   }
 });
 

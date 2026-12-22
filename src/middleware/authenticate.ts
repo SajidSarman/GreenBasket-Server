@@ -6,6 +6,7 @@ import { sendError } from '../utils/apiResponse.js';
 
 export interface AuthenticateOptions {
   authBaseUrl: string;
+  allowInactive?: boolean;
   findUserBySubject?: (subject: string) => Promise<AuthenticatedUserRecord | null>;
 }
 
@@ -31,6 +32,7 @@ async function findBackendUserBySubject(
 
 export function createAuthenticate({
   authBaseUrl,
+  allowInactive = false,
   findUserBySubject = findBackendUserBySubject,
 }: AuthenticateOptions): RequestHandler {
   const jwks = createRemoteJWKSet(new URL('/api/auth/jwks', authBaseUrl));
@@ -91,7 +93,7 @@ export function createAuthenticate({
       return;
     }
 
-    if (user.status !== 'active') {
+    if (!allowInactive && user.status !== 'active') {
       const code = user.status === 'pending' && user.role === 'manager'
         ? 'MANAGER_PENDING'
         : user.status === 'pending'
