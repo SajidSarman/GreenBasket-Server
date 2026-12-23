@@ -269,21 +269,23 @@ Admin create/update fields are `name`, `slug`, `description`, and `imageUrl`. Cr
 | Method | Path | Auth | Role | Purpose |
 |---|---|---|---|---|
 | `GET` | `/api/v1/products` | Public | - | Search, filter, and paginate active products |
-| `GET` | `/api/v1/products/:id` | Public | - | Get one active product from an active store |
+| `GET` | `/api/v1/products/:id` | Public | - | Get one active product from an active store and category |
 
 List query parameters:
 
 | Parameter | Type | Constraints |
 |---|---|---|
-| `q` | string | Trimmed, reasonable maximum length |
+| `q` | string | Optional, trimmed, up to 100 characters; searches name, slug, and description |
 | `category` | ObjectId string | Optional |
 | `store` | ObjectId string | Optional |
-| `minPrice` | integer minor units | Non-negative |
-| `maxPrice` | integer minor units | Non-negative |
+| `minPrice` | integer minor units | Optional, non-negative; inclusive |
+| `maxPrice` | integer minor units | Optional, non-negative; inclusive |
 | `availability` | `in_stock \| out_of_stock` | Optional |
-| `page` | integer | Minimum 1 |
-| `limit` | integer | Bounded, for example 1–100 |
+| `page` | integer | Optional, minimum 1; defaults to 1 |
+| `limit` | integer | Optional, bounded 1–100; defaults to 20 |
 | `sort` | enum | `createdAt:desc`, `price:asc`, `price:desc`, `name:asc` |
+
+Filters are combined with AND. Price filtering and `price:asc`/`price:desc` sorting use the customer price: `discountPrice` when present, otherwise `price`. Sorting is deterministic, using `_id` as the tie-breaker. Invalid or unknown query parameters are rejected. The result list is returned in `data`, with pagination fields in `meta`.
 
 Product response fields:
 

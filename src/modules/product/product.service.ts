@@ -139,12 +139,6 @@ function buildPublicMatch(options: ProductQueryOptions): Record<string, unknown>
   if (options.storeId) {
     match.storeId = new mongoose.Types.ObjectId(options.storeId);
   }
-  if (options.minPrice !== undefined || options.maxPrice !== undefined) {
-    const price: Record<string, number> = {};
-    if (options.minPrice !== undefined) price.$gte = options.minPrice;
-    if (options.maxPrice !== undefined) price.$lte = options.maxPrice;
-    match.price = price;
-  }
   if (options.availability === 'in_stock') match.stock = { $gt: 0 };
   if (options.availability === 'out_of_stock') match.stock = 0;
   if (options.q) {
@@ -201,21 +195,33 @@ const publicProjection = {
 export function buildPublicListPipeline(
   options: ProductQueryOptions,
 ): mongoose.PipelineStage[] {
-  return [
+  const stages: mongoose.PipelineStage[] = [
     { $match: buildPublicMatch(options) },
     ...publicRelationStages(),
-    {
-      $facet: {
-        items: [
-          { $sort: getSort(options.sort) },
-          { $skip: (options.page - 1) * options.limit },
-          { $limit: options.limit },
-          { $project: publicProjection },
-        ],
-        total: [{ $count: 'count' }],
-      },
-    },
   ];
+  const hasPriceFilter = options.minPrice !== undefined || options.maxPrice !== undefined;
+  const sortsByPrice = options.sort === 'price:asc' || options.sort === 'price:desc';
+  if (hasPriceFilter || sortsByPrice) {
+    stages.push({ $set: { _effectivePrice: { $ifNull: ['$discountPrice', '$price'] } } });
+  }
+  if (hasPriceFilter) {
+    const paidPrice: Record<string, number> = {};
+    if (options.minPrice !== undefined) paidPrice.$gte = options.minPrice;
+    if (options.maxPrice !== undefined) paidPrice.$lte = options.maxPrice;
+    stages.push({ $match: { _effectivePrice: paidPrice } });
+  }
+  stages.push({
+    $facet: {
+      items: [
+        { $sort: getSort(options.sort, '_effectivePrice') },
+        { $skip: (options.page - 1) * options.limit },
+        { $limit: options.limit },
+        { $project: publicProjection },
+      ],
+      total: [{ $count: 'count' }],
+    },
+  });
+  return stages;
 }
 
 export function buildPublicDetailPipeline(id: string): mongoose.PipelineStage[] {
@@ -229,12 +235,13 @@ export function buildPublicDetailPipeline(id: string): mongoose.PipelineStage[] 
 
 function getSort(
   sort: ProductQueryOptions['sort'],
+  priceField = 'price',
 ): Record<string, 1 | -1> {
   switch (sort) {
     case 'price:asc':
-      return { price: 1, _id: 1 };
+      return { [priceField]: 1, _id: 1 };
     case 'price:desc':
-      return { price: -1, _id: 1 };
+      return { [priceField]: -1, _id: 1 };
     case 'name:asc':
       return { name: 1, _id: 1 };
     default:
@@ -288,14 +295,10 @@ export const productRepository: ProductRepository = {
       ];
     }
     const [products, total] = await Promise.all([
-      Product.find(filter)
-        .sort(getSort(options.sort))
-        .skip((options.page - 1) * options.limit)
-        .limit(options.limit)
-        .exec(),
+      Product.aggregate<ProductDto>(buildManagerListPipeline(filter, options)).exec(),
       Product.countDocuments(filter).exec(),
     ]);
-    return { items: products.map(toProductDto), total };
+    return { items: products, total };
   },
   async createForManager(managerId, storeId, input) {
     await assertManagerOwnsStore(managerId, storeId);
@@ -355,3 +358,21 @@ export const productRepository: ProductRepository = {
     return product ? toProductDto(product) : null;
   },
 };
+
+function buildManagerListPipeline(
+  filter: Record<string, unknown>,
+  options: ProductQueryOptions,
+): mongoose.PipelineStage[] {
+  const pipeline: mongoose.PipelineStage[] = [{ $match: filter }];
+  const sortsByPrice = options.sort === 'price:asc' || options.sort === 'price:desc';
+  if (sortsByPrice) {
+    pipeline.push({ $set: { _effectivePrice: { $ifNull: ['$discountPrice', '$price'] } } });
+  }
+  pipeline.push(
+    { $sort: getSort(options.sort, '_effectivePrice') },
+    { $skip: (options.page - 1) * options.limit },
+    { $limit: options.limit },
+    { $project: publicProjection },
+  );
+  return pipeline;
+}

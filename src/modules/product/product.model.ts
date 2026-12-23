@@ -61,6 +61,7 @@ productSchema.index({ storeId: 1, slug: 1 }, { unique: true });
 productSchema.index({ isActive: 1, createdAt: -1 });
 productSchema.index({ storeId: 1, createdAt: -1 });
 productSchema.index({ categoryId: 1, isActive: 1, createdAt: -1 });
+productSchema.index({ isActive: 1, stock: 1 });
 
 export const Product =
   mongoose.models.Product ?? mongoose.model<ProductRecord>('Product', productSchema);

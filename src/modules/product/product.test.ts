@@ -5,7 +5,11 @@ import express from 'express';
 import mongoose from 'mongoose';
 import { exportJWK, generateKeyPair, SignJWT } from 'jose';
 import { createApp } from '../../app.js';
-import type { ProductDto, ProductRepository } from './product.service.js';
+import type {
+  ProductDto,
+  ProductQueryOptions,
+  ProductRepository,
+} from './product.service.js';
 import {
   ManagerStoreUnavailableError,
   ProductCategoryUnavailableError,
@@ -31,6 +35,7 @@ let privateKey: Awaited<ReturnType<typeof generateKeyPair>>['privateKey'];
 let users: Map<string, AuthenticatedUserRecord>;
 let products: ProductDto[];
 let productRepository: ProductRepository;
+let lastPublicQueryOptions: ProductQueryOptions | undefined;
 
 function makeProduct(
   id: string,
@@ -55,6 +60,7 @@ function makeProduct(
 }
 
 function resetProducts(): void {
+  lastPublicQueryOptions = undefined;
   products = [
     makeProduct(ownProductId, managerOneStoreId, activeCategoryId),
     makeProduct(otherProductId, managerTwoStoreId, activeCategoryId),
@@ -62,11 +68,22 @@ function resetProducts(): void {
   ];
   productRepository = {
     async listPublic(options) {
+      lastPublicQueryOptions = options;
       const visible = products.filter((product) =>
         product.isActive &&
         product.categoryId === activeCategoryId &&
         (options.storeId === undefined || product.storeId === options.storeId) &&
-        (options.categoryId === undefined || product.categoryId === options.categoryId));
+        (options.categoryId === undefined || product.categoryId === options.categoryId) &&
+        (options.q === undefined ||
+          `${product.name} ${product.slug} ${product.description}`
+            .toLowerCase()
+            .includes(options.q.toLowerCase())) &&
+        (options.minPrice === undefined ||
+          (product.discountPrice ?? product.price) >= options.minPrice) &&
+        (options.maxPrice === undefined ||
+          (product.discountPrice ?? product.price) <= options.maxPrice) &&
+        (options.availability !== 'in_stock' || product.stock > 0) &&
+        (options.availability !== 'out_of_stock' || product.stock === 0));
       const start = (options.page - 1) * options.limit;
       return { items: visible.slice(start, start + options.limit), total: visible.length };
     },
@@ -233,6 +250,8 @@ test('Product schema validates minor-unit prices, discounts, stock, and scoped s
     keys.storeId === 1 && keys.createdAt === -1));
   assert.ok(indexes.some(([keys]) =>
     keys.categoryId === 1 && keys.isActive === 1 && keys.createdAt === -1));
+  assert.ok(indexes.some(([keys]) =>
+    keys.isActive === 1 && keys.stock === 1));
 
   const validProduct = new Product({
     ...createProductBody(),
@@ -264,10 +283,78 @@ test('public product routes pass filters and only expose active products in acti
   const inactiveResponse = await fetch(`${baseUrl}/api/v1/products/${inactiveProductId}`);
 
   assert.equal(listResponse.status, 200);
-  assert.deepEqual(listBody.data.items, []);
-  assert.equal(listBody.data.page, 2);
+  assert.deepEqual(listBody.data, []);
+  assert.equal(listBody.meta.page, 2);
+  assert.equal(listBody.meta.limit, 5);
+  assert.equal(listBody.meta.total, 1);
+  assert.equal(listBody.meta.totalPages, 1);
   assert.equal(activeResponse.status, 200);
   assert.equal(inactiveResponse.status, 404);
+});
+
+test('public product listing combines filters using customer price and returns pagination metadata', async () => {
+  resetProducts();
+  const response = await fetch(
+    `${baseUrl}/api/v1/products?q=Product%20cccc&category=${activeCategoryId}` +
+    `&store=${managerOneStoreId}&minPrice=2000&maxPrice=2000` +
+    '&availability=in_stock&page=1&limit=5&sort=price%3Aasc',
+  );
+  const body = await response.json();
+
+  assert.equal(response.status, 200);
+  assert.equal(body.data.length, 1);
+  assert.equal(body.data[0]._id, ownProductId);
+  assert.deepEqual(lastPublicQueryOptions, {
+    page: 1,
+    limit: 5,
+    q: 'Product cccc',
+    categoryId: activeCategoryId,
+    storeId: managerOneStoreId,
+    minPrice: 2000,
+    maxPrice: 2000,
+    availability: 'in_stock',
+    sort: 'price:asc',
+  });
+  assert.deepEqual(body.meta, {
+    page: 1,
+    limit: 5,
+    total: 1,
+    totalPages: 1,
+  });
+});
+
+test('public product listing validates query bounds and returns empty pagination results', async () => {
+  resetProducts();
+  const invalidQueries = [
+    'page=0',
+    'limit=101',
+    'page=9007199254740991&limit=100',
+    'sort=price%3Aup',
+    'minPrice=2001&maxPrice=2000',
+    'category=not-an-object-id',
+    'availability=available',
+    `q=${'x'.repeat(101)}`,
+    'unknown=value',
+  ];
+  for (const query of invalidQueries) {
+    const response = await fetch(`${baseUrl}/api/v1/products?${query}`);
+    const body = await response.json();
+    assert.equal(response.status, 400, query);
+    assert.equal(body.error.code, 'VALIDATION_ERROR', query);
+  }
+
+  const emptyResponse = await fetch(
+    `${baseUrl}/api/v1/products?minPrice=2001&maxPrice=3000`,
+  );
+  const emptyBody = await emptyResponse.json();
+  assert.equal(emptyResponse.status, 200);
+  assert.deepEqual(emptyBody.data, []);
+  assert.deepEqual(emptyBody.meta, {
+    page: 1,
+    limit: 20,
+    total: 0,
+    totalPages: 0,
+  });
 });
 
 test('manager product listing and updates are scoped to the authenticated assigned store', async () => {
@@ -279,7 +366,7 @@ test('manager product listing and updates are scoped to the authenticated assign
   const listBody = await listResponse.json();
   assert.equal(listResponse.status, 200);
   assert.deepEqual(
-    listBody.data.items.map((product: ProductDto) => product._id),
+    listBody.data.map((product: ProductDto) => product._id),
     [ownProductId, inactiveProductId],
   );
 
@@ -393,4 +480,78 @@ test('public aggregation explicitly joins only active stores and categories', ()
   assert.ok(categoryActiveMatch && '$match' in categoryActiveMatch);
   assert.equal(storeActiveMatch.$match.status, 'active');
   assert.equal(categoryActiveMatch.$match.isActive, true);
+  const facetStage = listPipeline.find((stage) => '$facet' in stage);
+  assert.ok(facetStage && '$facet' in facetStage);
+  const defaultSort = facetStage.$facet.items.find((stage) => '$sort' in stage);
+  assert.ok(defaultSort && '$sort' in defaultSort);
+  assert.deepEqual(defaultSort.$sort, { createdAt: -1, _id: -1 });
+});
+
+test('public product pipeline applies combined filters and sorts by effective customer price', () => {
+  const options: ProductQueryOptions = {
+    page: 2,
+    limit: 10,
+    q: 'apples',
+    categoryId: activeCategoryId,
+    storeId: managerOneStoreId,
+    minPrice: 1900,
+    maxPrice: 2100,
+    availability: 'in_stock',
+    sort: 'price:asc',
+  };
+  const pipeline = buildPublicListPipeline(options);
+  const initialMatch = pipeline[0];
+  assert.ok(initialMatch && '$match' in initialMatch);
+  assert.equal(initialMatch.$match.isActive, true);
+  assert.equal(initialMatch.$match.categoryId?.toString(), activeCategoryId);
+  assert.equal(initialMatch.$match.storeId?.toString(), managerOneStoreId);
+  assert.deepEqual(initialMatch.$match.stock, { $gt: 0 });
+  assert.ok(initialMatch.$match.$or);
+  assert.equal('price' in initialMatch.$match, false);
+
+  const effectivePriceSet = pipeline.find((stage) =>
+    '$set' in stage && '_effectivePrice' in stage.$set);
+  assert.ok(effectivePriceSet && '$set' in effectivePriceSet);
+  assert.deepEqual(effectivePriceSet.$set._effectivePrice, {
+    $ifNull: ['$discountPrice', '$price'],
+  });
+  const effectivePriceMatch = pipeline.find((stage) =>
+    '$match' in stage && '_effectivePrice' in stage.$match);
+  assert.ok(effectivePriceMatch && '$match' in effectivePriceMatch);
+  assert.deepEqual(effectivePriceMatch.$match._effectivePrice, {
+    $gte: 1900,
+    $lte: 2100,
+  });
+
+  const facetStage = pipeline.find((stage) => '$facet' in stage);
+  assert.ok(facetStage && '$facet' in facetStage);
+  const itemStages = facetStage.$facet.items;
+  const sortStage = itemStages.find((stage) => '$sort' in stage);
+  const skipStage = itemStages.find((stage) => '$skip' in stage);
+  const limitStage = itemStages.find((stage) => '$limit' in stage);
+  assert.ok(sortStage && '$sort' in sortStage);
+  assert.deepEqual(sortStage.$sort, { _effectivePrice: 1, _id: 1 });
+  assert.ok(skipStage && '$skip' in skipStage);
+  assert.equal(skipStage.$skip, 10);
+  assert.ok(limitStage && '$limit' in limitStage);
+  assert.equal(limitStage.$limit, 10);
+
+  const expectedSorts = [
+    ['createdAt:desc', { createdAt: -1, _id: -1 }],
+    ['price:asc', { _effectivePrice: 1, _id: 1 }],
+    ['price:desc', { _effectivePrice: -1, _id: 1 }],
+    ['name:asc', { name: 1, _id: 1 }],
+  ] as const;
+  for (const [sort, expected] of expectedSorts) {
+    const sortedPipeline = buildPublicListPipeline({
+      page: 1,
+      limit: 10,
+      sort,
+    });
+    const sortedFacet = sortedPipeline.find((stage) => '$facet' in stage);
+    assert.ok(sortedFacet && '$facet' in sortedFacet);
+    const sortedItemStage = sortedFacet.$facet.items.find((stage) => '$sort' in stage);
+    assert.ok(sortedItemStage && '$sort' in sortedItemStage);
+    assert.deepEqual(sortedItemStage.$sort, expected);
+  }
 });

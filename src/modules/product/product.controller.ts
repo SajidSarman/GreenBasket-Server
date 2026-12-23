@@ -66,6 +66,7 @@ function parseProductQuery(
     limit === null ||
     limit < 1 ||
     limit > 100 ||
+    !Number.isSafeInteger((page - 1) * limit) ||
     minPrice === null ||
     (minPrice !== undefined && minPrice < 0) ||
     maxPrice === null ||
@@ -274,12 +275,15 @@ export function createProductHandlers(
     options: ProductQueryOptions,
     total: number,
   ): void => {
-    sendSuccess(res, {
-      items,
-      page: options.page,
-      limit: options.limit,
-      total,
-      totalPages: Math.ceil(total / options.limit),
+    res.status(200).json({
+      success: true,
+      data: items,
+      meta: {
+        page: options.page,
+        limit: options.limit,
+        total,
+        totalPages: Math.ceil(total / options.limit),
+      },
     });
   };
 
