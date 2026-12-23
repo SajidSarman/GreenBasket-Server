@@ -8,7 +8,7 @@
     "build": "tsc",
     "start": "node dist/server.js",
     "typecheck": "tsc --noEmit",
-    "test": "tsx --test src/app.test.ts src/middleware/authenticate.test.ts src/modules/catalog-admin.test.ts src/modules/product/product.test.ts src/modules/cart/cart.test.ts"
+    "test": "tsx --test src/app.test.ts src/middleware/authenticate.test.ts src/modules/catalog-admin.test.ts src/modules/product/product.test.ts src/modules/cart/cart.test.ts src/modules/order/order.test.ts"
   },
   "keywords": [],
   "author": "",
