@@ -8,6 +8,8 @@ import { createStoreRouter } from './modules/store/store.route.js';
 import type { StoreRouterOptions } from './modules/store/store.route.js';
 import { createProductRouter } from './modules/product/product.route.js';
 import type { ProductRouterOptions } from './modules/product/product.route.js';
+import { createCartRouter } from './modules/cart/cart.route.js';
+import type { CartRouterOptions } from './modules/cart/cart.route.js';
 import { createUserRouter } from './modules/user/user.route.js';
 import type { UserRouterOptions } from './modules/user/user.route.js';
 import { sendSuccess } from './utils/apiResponse.js';
@@ -16,6 +18,7 @@ export interface AppOptions extends UserRouterOptions {
   categoryRepository?: CategoryRouterOptions['repository'];
   storeRepository?: StoreRouterOptions['repository'];
   productRepository?: ProductRouterOptions['repository'];
+  cartService?: CartRouterOptions['service'];
 }
 
 export function createApp(options?: AppOptions): express.Express {
@@ -54,6 +57,13 @@ export function createApp(options?: AppOptions): express.Express {
       ...(options.productRepository
         ? { repository: options.productRepository }
         : {}),
+    }));
+    app.use(createCartRouter({
+      authBaseUrl: options.authBaseUrl,
+      ...(options.findUserBySubject
+        ? { findUserBySubject: options.findUserBySubject }
+        : {}),
+      ...(options.cartService ? { service: options.cartService } : {}),
     }));
   }
 

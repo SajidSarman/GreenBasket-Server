@@ -128,8 +128,10 @@ All successful and error bodies use JSON:
 | `STORE_ASSIGNMENT_CONFLICT` | 409 |
 | `ORDER_ALREADY_PAID` | 409 |
 | `CROSS_STORE_CART` | 422 |
+| `PRODUCT_NOT_AVAILABLE` | 422 |
 | `CATEGORY_NOT_AVAILABLE` | 422 |
 | `INSUFFICIENT_STOCK` | 422 |
+| `CART_TOTAL_OVERFLOW` | 422 |
 | `INVALID_ORDER_STATUS` | 422 |
 | `MANAGER_PENDING` | 403 |
 | `ACCOUNT_PENDING` | 403 |
@@ -341,9 +343,9 @@ Add-to-cart request:
 }
 ```
 
-`PUT /api/v1/cart/items` sets the quantity to the submitted positive integer; it does not increment the existing quantity. The server verifies the product exists, is active, belongs to an active store, and has sufficient stock. The server recalculates current prices and totals rather than trusting submitted prices.
+`PUT /api/v1/cart/items` sets the quantity to the submitted positive safe integer; it does not increment the existing quantity. The requested quantity must not exceed current stock. The server verifies the product exists and is active, and belongs to an active store and category. Unavailable products return `PRODUCT_NOT_AVAILABLE`; insufficient stock returns `INSUFFICIENT_STOCK`. The server recalculates current prices and totals rather than trusting submitted prices.
 
-Cart contents are limited to one store. Mixed-store carts return `CROSS_STORE_CART`.
+Cart contents are limited to one store. Mixed-store carts return `CROSS_STORE_CART`. The cart persists only the customer, product references, and quantities; it does not snapshot prices or totals.
 
 `GET /api/v1/cart` returns current catalogue-derived line data:
 
@@ -373,7 +375,7 @@ Cart contents are limited to one store. Mixed-store carts return `CROSS_STORE_CA
 
 `subtotal` is the current pre-discount item sum; `total` is the current payable item sum. Delivery fees are calculated when an order is created and are not included in cart totals.
 Cart item `unitPrice` is the current pre-discount unit price, `discount` is the line's total discount, and `lineTotal` is the current payable amount for that line.
-Products in inactive categories are omitted from cart responses and totals; cart mutations and order creation reject such products.
+Inactive products and products in inactive stores or categories are omitted from cart responses and totals; cart mutations and order creation reject such products. Cart lines use integer minor units, and a total that cannot be represented safely as an integer returns `CART_TOTAL_OVERFLOW`.
 
 ### Orders
 
