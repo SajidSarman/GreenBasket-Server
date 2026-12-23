@@ -123,6 +123,9 @@ All successful and error bodies use JSON:
 | `FORBIDDEN` | 403 |
 | `NOT_FOUND` | 404 |
 | `EMAIL_ALREADY_EXISTS` | 409 |
+| `RESOURCE_CONFLICT` | 409 |
+| `MANAGER_NOT_ELIGIBLE` | 409 |
+| `STORE_ASSIGNMENT_CONFLICT` | 409 |
 | `ORDER_ALREADY_PAID` | 409 |
 | `CROSS_STORE_CART` | 422 |
 | `INSUFFICIENT_STOCK` | 422 |
@@ -256,9 +259,9 @@ Expected `data`:
 | `PATCH` | `/api/v1/admin/categories/:id` | Required | `admin` | Update category details |
 | `PATCH` | `/api/v1/admin/categories/:id/deactivate` | Required | `admin` | Deactivate a category |
 
-Query parameters for list: `page`, `limit`, `q`, `sort`.
+Query parameters for public and admin category lists: `page`, `limit`, `q`, and `sort`. `page` starts at 1; `limit` is bounded to 1–100; `q` searches category name, slug, and description; supported sorts are `createdAt:desc`, `name:asc`, and `name:desc`. The public list and detail routes return active categories only. Admin lists include inactive categories.
 
-Admin create/update fields are `name`, `slug`, `description`, and `imageUrl`. Create defaults the category to active. Deactivation is a soft state change; it does not delete categories, products, or historical order snapshots. Products in inactive categories are hidden from public product results and cart results, cannot be added or updated in carts, and cannot be ordered. Cart totals exclude hidden products.
+Admin create/update fields are `name`, `slug`, `description`, and `imageUrl`. Create requires `name` and `slug` and defaults the category to active. Names and slugs are at most 100 characters; slugs use lowercase letters, digits, and single hyphens. Descriptions are at most 500 characters and image URLs must use HTTP or HTTPS. Reject fields outside this allowlist; `isActive` changes only through the deactivate endpoint. Deactivation is a soft state change; it does not delete categories, products, or historical order snapshots. Products in inactive categories are hidden from public product results and cart results, cannot be added or updated in carts, and cannot be ordered. Cart totals exclude hidden products. Category slugs are unique.
 
 ### Public products
 
@@ -308,6 +311,12 @@ The public API returns only active products whose store and category are active.
 |---|---|---|---|---|
 | `GET` | `/api/v1/stores` | Public | - | List active stores for public discovery |
 | `GET` | `/api/v1/stores/:id` | Public | - | Get one active store |
+
+Public store reads return active stores and omit manager assignment details. Admin list reads include active and inactive stores.
+
+Admin store creation accepts `name`, `slug`, `managerId`, and optional string fields `description`, `address`, `contact`, and `status` (`active` or `inactive`; defaults to `active`). Store updates accept the same fields, all optional; `managerId` changes the assigned manager. Names and slugs are at most 100 characters; descriptions 500, addresses 300, and contacts 100. Reject unknown fields. Store slugs and manager assignments are unique.
+
+Only an active backend user with role `manager` and no existing `storeId` is eligible for assignment. The manager ID must be a MongoDB ObjectId. Creating a store and assigning the manager, or reassigning an existing store, updates the Store and User assignment atomically in a MongoDB transaction. Reassignment removes the prior manager's `storeId`. A manager cannot assign themselves; only admins can create or update these assignments.
 
 ### Cart
 

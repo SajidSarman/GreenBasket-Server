@@ -2,11 +2,20 @@ import cors from 'cors';
 import express from 'express';
 import { errorHandler } from './middleware/errorHandler.js';
 import { notFound } from './middleware/notFound.js';
+import { createCategoryRouter } from './modules/category/category.route.js';
+import type { CategoryRouterOptions } from './modules/category/category.route.js';
+import { createStoreRouter } from './modules/store/store.route.js';
+import type { StoreRouterOptions } from './modules/store/store.route.js';
 import { createUserRouter } from './modules/user/user.route.js';
 import type { UserRouterOptions } from './modules/user/user.route.js';
 import { sendSuccess } from './utils/apiResponse.js';
 
-export function createApp(options?: UserRouterOptions): express.Express {
+export interface AppOptions extends UserRouterOptions {
+  categoryRepository?: CategoryRouterOptions['repository'];
+  storeRepository?: StoreRouterOptions['repository'];
+}
+
+export function createApp(options?: AppOptions): express.Express {
   const app = express();
 
   app.use(cors());
@@ -18,6 +27,22 @@ export function createApp(options?: UserRouterOptions): express.Express {
 
   if (options) {
     app.use('/api/v1/users', createUserRouter(options));
+    app.use(createCategoryRouter({
+      authBaseUrl: options.authBaseUrl,
+      ...(options.findUserBySubject
+        ? { findUserBySubject: options.findUserBySubject }
+        : {}),
+      ...(options.categoryRepository
+        ? { repository: options.categoryRepository }
+        : {}),
+    }));
+    app.use(createStoreRouter({
+      authBaseUrl: options.authBaseUrl,
+      ...(options.findUserBySubject
+        ? { findUserBySubject: options.findUserBySubject }
+        : {}),
+      ...(options.storeRepository ? { repository: options.storeRepository } : {}),
+    }));
   }
 
   app.use(notFound);
