@@ -385,25 +385,46 @@ test('POST /api/v1/users/me creates active customers and pending managers from v
   }
 });
 
-test('POST /api/v1/users/me is idempotent and does not change an existing role', async () => {
-  const token = await createToken({ subject: 'identity-user-1' });
-  const response = await fetch(`${baseUrl}/api/v1/users/me`, {
-    method: 'POST',
-    headers: {
-      authorization: `Bearer ${token}`,
-      'content-type': 'application/json',
+test('POST /api/v1/users/me does not change an existing user role or status', async () => {
+  const existingUsers = [
+    {
+      subject: 'identity-user-1',
+      requestedRole: 'manager',
+      expectedProfile: {
+        name: 'Customer Name',
+        email: 'customer@example.invalid',
+        photoUrl: null,
+        role: 'customer',
+        status: 'active',
+      },
     },
-    body: JSON.stringify({ requestedRole: 'manager' }),
-  });
+    {
+      subject: 'pending-manager',
+      requestedRole: 'customer',
+      expectedProfile: {
+        name: 'Pending Manager',
+        email: 'pending@example.invalid',
+        photoUrl: null,
+        role: 'manager',
+        status: 'pending',
+      },
+    },
+  ] as const;
 
-  assert.equal(response.status, 200);
-  assert.deepEqual((await response.json()).data, {
-    name: 'Customer Name',
-    email: 'customer@example.invalid',
-    photoUrl: null,
-    role: 'customer',
-    status: 'active',
-  });
+  for (const existingUser of existingUsers) {
+    const token = await createToken({ subject: existingUser.subject });
+    const response = await fetch(`${baseUrl}/api/v1/users/me`, {
+      method: 'POST',
+      headers: {
+        authorization: `Bearer ${token}`,
+        'content-type': 'application/json',
+      },
+      body: JSON.stringify({ requestedRole: existingUser.requestedRole }),
+    });
+
+    assert.equal(response.status, 200);
+    assert.deepEqual((await response.json()).data, existingUser.expectedProfile);
+  }
 });
 
 test('POST /api/v1/users/me rejects admin signup and incomplete verified claims', async () => {
@@ -436,6 +457,66 @@ test('POST /api/v1/users/me rejects admin signup and incomplete verified claims'
     (await incompleteResponse.json()).error.code,
     'IDENTITY_PROFILE_INCOMPLETE',
   );
+});
+
+test('POST /api/v1/users/me rejects identity fields from the request and uses verified JWT identity', async () => {
+  const subject = 'token-identity-only';
+  const token = await createToken({
+    subject,
+    identityClaims: {
+      name: 'Verified Token Name',
+      email: 'verified-token@example.invalid',
+      image: 'https://images.example.invalid/verified-token.jpg',
+    },
+  });
+  const forgedRequest = await fetch(`${baseUrl}/api/v1/users/me`, {
+    method: 'POST',
+    headers: {
+      authorization: `Bearer ${token}`,
+      'content-type': 'application/json',
+    },
+    body: JSON.stringify({
+      requestedRole: 'customer',
+      authSubject: 'forged-subject',
+      userId: 'forged-user-id',
+      name: 'Forged Name',
+      email: 'forged@example.invalid',
+      role: 'admin',
+      status: 'active',
+      storeId: 'forged-store-id',
+    }),
+  });
+
+  assert.equal(forgedRequest.status, 400);
+  assert.equal((await forgedRequest.json()).error.code, 'VALIDATION_ERROR');
+  assert.equal(users.has('forged-subject'), false);
+
+  const validRequest = await fetch(`${baseUrl}/api/v1/users/me`, {
+    method: 'POST',
+    headers: {
+      authorization: `Bearer ${token}`,
+      'content-type': 'application/json',
+    },
+    body: JSON.stringify({ requestedRole: 'customer' }),
+  });
+
+  assert.equal(validRequest.status, 201);
+  assert.deepEqual((await validRequest.json()).data, {
+    name: 'Verified Token Name',
+    email: 'verified-token@example.invalid',
+    photoUrl: 'https://images.example.invalid/verified-token.jpg',
+    role: 'customer',
+    status: 'active',
+  });
+  assert.equal(users.has(subject), true);
+  assert.equal(users.has('forged-subject'), false);
+  assert.deepEqual(profiles.get(`backend-${subject}`), {
+    name: 'Verified Token Name',
+    email: 'verified-token@example.invalid',
+    photoUrl: 'https://images.example.invalid/verified-token.jpg',
+    role: 'customer',
+    status: 'active',
+  });
 });
 
 test('user profile routes require a verified bearer identity', async () => {

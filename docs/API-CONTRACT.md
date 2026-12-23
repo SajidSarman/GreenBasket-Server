@@ -171,9 +171,9 @@ Onboarding request:
 }
 ```
 
-`requestedRole` accepts only `customer` or `manager`. The backend takes `authSubject` from the verified JWT `sub` and profile identity fields from verified Better Auth user claims; it never accepts `authSubject`, role, status, or `storeId` as trusted identity fields from the request body. A customer is created as `active`; a manager is created as `pending` with no assigned store. Admin is never an onboarding choice.
+`POST /api/v1/users/me` accepts exactly one request field: `requestedRole`, with value `customer` or `manager`. Admin cannot be requested. The backend takes `authSubject` from the verified JWT `sub` and profile identity fields from verified Better Auth user claims; it never accepts `authSubject`, `userId`, name, email, role, status, or `storeId` as trusted identity fields from the request body. A customer is created as `active`; a manager is created as `pending` with no assigned store.
 
-With the configured Better Auth JWT plugin defaults, map the signed `name`, `email`, and `image` claims to backend `name`, `email`, and `photoUrl` respectively. If the required identity claims are absent or invalid, return `IDENTITY_PROFILE_INCOMPLETE`. A newly created record returns `201`; an already registered subject returns its existing record with `200`.
+With the configured Better Auth JWT plugin defaults, map the signed `name`, `email`, and `image` claims to backend `name`, `email`, and `photoUrl` respectively. If the required identity claims are absent or invalid, return `IDENTITY_PROFILE_INCOMPLETE`. A newly created record returns `201`; an already registered subject returns its existing profile with `200`. Both responses contain only the public profile fields (`name`, `email`, `photoUrl`, `role`, and `status`), never `authSubject` or `storeId`.
 
 The onboarding request is only for a subject without a backend User record. If the subject already exists, return its existing record without changing its role, status, or store assignment, regardless of `requestedRole`. A conflicting email belonging to another subject returns `EMAIL_ALREADY_EXISTS`; do not silently link identities by email.
 
@@ -745,7 +745,6 @@ The backend and frontend may proceed in parallel after this contract.
 The following implementation or product details remain undecided:
 
 1. Part 04 category, store, and product code does not exist yet; all related endpoints above remain planned contracts.
-2. The onboarding flow is specified as `POST /api/v1/users/me`, but its route/controller and trusted Better Auth profile-claim mapping still need implementation and tests.
-3. The checkout return paths are defined above; the frontend must implement matching pages at those paths.
-4. The exact recovery behavior when Stripe Checkout Session creation fails after stock reservation still needs implementation.
-5. Stripe Checkout does not support a provider `failure_url`; `/checkout/fail` is only an application UI route.
+2. The checkout return paths are defined above; the frontend must implement matching pages at those paths.
+3. The exact recovery behavior when Stripe Checkout Session creation fails after stock reservation still needs implementation.
+4. Stripe Checkout does not support a provider `failure_url`; `/checkout/fail` is only an application UI route.
