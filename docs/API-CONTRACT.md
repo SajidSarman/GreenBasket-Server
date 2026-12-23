@@ -128,6 +128,7 @@ All successful and error bodies use JSON:
 | `STORE_ASSIGNMENT_CONFLICT` | 409 |
 | `ORDER_ALREADY_PAID` | 409 |
 | `CROSS_STORE_CART` | 422 |
+| `CATEGORY_NOT_AVAILABLE` | 422 |
 | `INSUFFICIENT_STOCK` | 422 |
 | `INVALID_ORDER_STATUS` | 422 |
 | `MANAGER_PENDING` | 403 |
@@ -305,6 +306,8 @@ Product response fields:
 
 The public API returns only active products whose store and category are active.
 
+Product `price`, `discountPrice`, and price filters are integer minor units. `price` must be a positive safe integer; optional `discountPrice` must be a non-negative integer less than `price`. `stock` is a non-negative integer. Product `unit` is a non-empty string of at most 30 characters. Product slugs are unique within each store.
+
 ### Stores
 
 | Method | Path | Auth | Role | Purpose |
@@ -475,9 +478,11 @@ Create/update allowed fields are an explicit allowlist:
 - `stock`
 - `isActive`
 
-The server ignores or rejects `storeId`, ownership fields, and all client-authoritative role/status fields.
+Creation requires `categoryId`, `name`, `slug`, `description`, `imageUrl`, `unit`, `price`, and `stock`. `discountPrice` and `isActive` are optional; new products default to active. Updates accept any non-empty subset of the allowlisted fields. The category must exist and be active on creation or when changed. The server ignores or rejects `storeId`, ownership fields, and all client-authoritative role/status fields; it derives `storeId` from the authenticated manager's database-assigned store.
 
 Every manager product query is scoped to the authenticated manager's assigned store.
+
+`DELETE /api/v1/manager/products/:id` safely deactivates the owned product (`isActive: false`) rather than deleting it, preserving records that may be referenced by order history.
 
 ### Manager orders
 

@@ -6,6 +6,8 @@ import { createCategoryRouter } from './modules/category/category.route.js';
 import type { CategoryRouterOptions } from './modules/category/category.route.js';
 import { createStoreRouter } from './modules/store/store.route.js';
 import type { StoreRouterOptions } from './modules/store/store.route.js';
+import { createProductRouter } from './modules/product/product.route.js';
+import type { ProductRouterOptions } from './modules/product/product.route.js';
 import { createUserRouter } from './modules/user/user.route.js';
 import type { UserRouterOptions } from './modules/user/user.route.js';
 import { sendSuccess } from './utils/apiResponse.js';
@@ -13,6 +15,7 @@ import { sendSuccess } from './utils/apiResponse.js';
 export interface AppOptions extends UserRouterOptions {
   categoryRepository?: CategoryRouterOptions['repository'];
   storeRepository?: StoreRouterOptions['repository'];
+  productRepository?: ProductRouterOptions['repository'];
 }
 
 export function createApp(options?: AppOptions): express.Express {
@@ -42,6 +45,15 @@ export function createApp(options?: AppOptions): express.Express {
         ? { findUserBySubject: options.findUserBySubject }
         : {}),
       ...(options.storeRepository ? { repository: options.storeRepository } : {}),
+    }));
+    app.use(createProductRouter({
+      authBaseUrl: options.authBaseUrl,
+      ...(options.findUserBySubject
+        ? { findUserBySubject: options.findUserBySubject }
+        : {}),
+      ...(options.productRepository
+        ? { repository: options.productRepository }
+        : {}),
     }));
   }
 

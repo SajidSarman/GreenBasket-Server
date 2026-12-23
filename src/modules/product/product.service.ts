@@ -1,0 +1,357 @@
+import mongoose from 'mongoose';
+import { Category } from '../category/category.model.js';
+import { Store } from '../store/store.model.js';
+import { Product } from './product.model.js';
+
+export interface ProductDto {
+  _id: string;
+  storeId: string;
+  categoryId: string;
+  name: string;
+  slug: string;
+  description: string;
+  imageUrl: string;
+  unit: string;
+  price: number;
+  discountPrice: number | null;
+  stock: number;
+  isActive: boolean;
+}
+
+export interface ProductInput {
+  categoryId?: string;
+  name?: string;
+  slug?: string;
+  description?: string;
+  imageUrl?: string;
+  unit?: string;
+  price?: number;
+  discountPrice?: number | null;
+  stock?: number;
+  isActive?: boolean;
+}
+
+export type ProductCreateInput = ProductInput &
+  Required<Pick<
+    ProductInput,
+    'categoryId' | 'name' | 'slug' | 'description' | 'imageUrl' | 'unit' | 'price' | 'stock'
+  >>;
+
+export interface ProductQueryOptions {
+  page: number;
+  limit: number;
+  q?: string;
+  categoryId?: string;
+  storeId?: string;
+  minPrice?: number;
+  maxPrice?: number;
+  availability?: 'in_stock' | 'out_of_stock';
+  sort: 'createdAt:desc' | 'price:asc' | 'price:desc' | 'name:asc';
+}
+
+export interface ProductPage {
+  items: ProductDto[];
+  total: number;
+}
+
+export interface ProductRepository {
+  listPublic(options: ProductQueryOptions): Promise<ProductPage>;
+  findPublicById(id: string): Promise<ProductDto | null>;
+  listForManager(storeId: string, options: ProductQueryOptions): Promise<ProductPage>;
+  createForManager(
+    managerId: string,
+    storeId: string,
+    input: ProductCreateInput,
+  ): Promise<ProductDto>;
+  updateForManager(
+    managerId: string,
+    storeId: string,
+    id: string,
+    input: ProductInput,
+  ): Promise<ProductDto | null>;
+  deactivateForManager(
+    managerId: string,
+    storeId: string,
+    id: string,
+  ): Promise<ProductDto | null>;
+}
+
+export class ProductCategoryUnavailableError extends Error {
+  constructor() {
+    super('The selected category does not exist or is inactive.');
+    this.name = 'ProductCategoryUnavailableError';
+  }
+}
+
+export class ManagerStoreUnavailableError extends Error {
+  constructor() {
+    super('The manager does not have an active store assignment.');
+    this.name = 'ManagerStoreUnavailableError';
+  }
+}
+
+export class InvalidProductDataError extends Error {
+  constructor(message: string) {
+    super(message);
+    this.name = 'InvalidProductDataError';
+  }
+}
+
+function toProductDto(product: {
+  _id: mongoose.Types.ObjectId;
+  storeId: mongoose.Types.ObjectId;
+  categoryId: mongoose.Types.ObjectId;
+  name: string;
+  slug: string;
+  description: string;
+  imageUrl: string;
+  unit: string;
+  price: number;
+  discountPrice?: number | null;
+  stock: number;
+  isActive: boolean;
+}): ProductDto {
+  return {
+    _id: product._id.toString(),
+    storeId: product.storeId.toString(),
+    categoryId: product.categoryId.toString(),
+    name: product.name,
+    slug: product.slug,
+    description: product.description,
+    imageUrl: product.imageUrl,
+    unit: product.unit,
+    price: product.price,
+    discountPrice: product.discountPrice ?? null,
+    stock: product.stock,
+    isActive: product.isActive,
+  };
+}
+
+function escapeRegex(value: string): string {
+  return value.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+}
+
+function buildPublicMatch(options: ProductQueryOptions): Record<string, unknown> {
+  const match: Record<string, unknown> = { isActive: true };
+  if (options.categoryId) {
+    match.categoryId = new mongoose.Types.ObjectId(options.categoryId);
+  }
+  if (options.storeId) {
+    match.storeId = new mongoose.Types.ObjectId(options.storeId);
+  }
+  if (options.minPrice !== undefined || options.maxPrice !== undefined) {
+    const price: Record<string, number> = {};
+    if (options.minPrice !== undefined) price.$gte = options.minPrice;
+    if (options.maxPrice !== undefined) price.$lte = options.maxPrice;
+    match.price = price;
+  }
+  if (options.availability === 'in_stock') match.stock = { $gt: 0 };
+  if (options.availability === 'out_of_stock') match.stock = 0;
+  if (options.q) {
+    const expression = new RegExp(escapeRegex(options.q), 'i');
+    match.$or = [
+      { name: expression },
+      { slug: expression },
+      { description: expression },
+    ];
+  }
+  return match;
+}
+
+function publicRelationStages(): mongoose.PipelineStage[] {
+  return [
+    {
+      $lookup: {
+        from: Store.collection.name,
+        localField: 'storeId',
+        foreignField: '_id',
+        pipeline: [{ $match: { status: 'active' } }, { $project: { _id: 1 } }],
+        as: '_activeStore',
+      },
+    },
+    { $match: { '_activeStore.0': { $exists: true } } },
+    {
+      $lookup: {
+        from: Category.collection.name,
+        localField: 'categoryId',
+        foreignField: '_id',
+        pipeline: [{ $match: { isActive: true } }, { $project: { _id: 1 } }],
+        as: '_activeCategory',
+      },
+    },
+    { $match: { '_activeCategory.0': { $exists: true } } },
+  ];
+}
+
+const publicProjection = {
+  _id: { $toString: '$_id' },
+  storeId: { $toString: '$storeId' },
+  categoryId: { $toString: '$categoryId' },
+  name: 1,
+  slug: 1,
+  description: 1,
+  imageUrl: 1,
+  unit: 1,
+  price: 1,
+  discountPrice: { $ifNull: ['$discountPrice', null] },
+  stock: 1,
+  isActive: 1,
+};
+
+export function buildPublicListPipeline(
+  options: ProductQueryOptions,
+): mongoose.PipelineStage[] {
+  return [
+    { $match: buildPublicMatch(options) },
+    ...publicRelationStages(),
+    {
+      $facet: {
+        items: [
+          { $sort: getSort(options.sort) },
+          { $skip: (options.page - 1) * options.limit },
+          { $limit: options.limit },
+          { $project: publicProjection },
+        ],
+        total: [{ $count: 'count' }],
+      },
+    },
+  ];
+}
+
+export function buildPublicDetailPipeline(id: string): mongoose.PipelineStage[] {
+  return [
+    { $match: { _id: new mongoose.Types.ObjectId(id), isActive: true } },
+    ...publicRelationStages(),
+    { $limit: 1 },
+    { $project: publicProjection },
+  ];
+}
+
+function getSort(
+  sort: ProductQueryOptions['sort'],
+): Record<string, 1 | -1> {
+  switch (sort) {
+    case 'price:asc':
+      return { price: 1, _id: 1 };
+    case 'price:desc':
+      return { price: -1, _id: 1 };
+    case 'name:asc':
+      return { name: 1, _id: 1 };
+    default:
+      return { createdAt: -1, _id: -1 };
+  }
+}
+
+async function assertManagerOwnsStore(
+  managerId: string,
+  storeId: string,
+): Promise<void> {
+  const store = await Store.exists({ _id: storeId, managerId });
+  if (!store) throw new ManagerStoreUnavailableError();
+}
+
+async function assertCategoryActive(categoryId: string): Promise<void> {
+  const category = await Category.exists({
+    _id: categoryId,
+    isActive: true,
+  });
+  if (!category) throw new ProductCategoryUnavailableError();
+}
+
+export const productRepository: ProductRepository = {
+  async listPublic(options) {
+    const pipeline = buildPublicListPipeline(options);
+    const [result] = await Product.aggregate<{
+      items: ProductDto[];
+      total: Array<{ count: number }>;
+    }>(pipeline).exec();
+    return {
+      items: result?.items ?? [],
+      total: result?.total[0]?.count ?? 0,
+    };
+  },
+  async findPublicById(id) {
+    const pipeline = buildPublicDetailPipeline(id);
+    const [product] = await Product.aggregate<ProductDto>(pipeline).exec();
+    return product ?? null;
+  },
+  async listForManager(storeId, options) {
+    const filter: Record<string, unknown> = {
+      storeId: new mongoose.Types.ObjectId(storeId),
+    };
+    if (options.q) {
+      const expression = new RegExp(escapeRegex(options.q), 'i');
+      filter.$or = [
+        { name: expression },
+        { slug: expression },
+        { description: expression },
+      ];
+    }
+    const [products, total] = await Promise.all([
+      Product.find(filter)
+        .sort(getSort(options.sort))
+        .skip((options.page - 1) * options.limit)
+        .limit(options.limit)
+        .exec(),
+      Product.countDocuments(filter).exec(),
+    ]);
+    return { items: products.map(toProductDto), total };
+  },
+  async createForManager(managerId, storeId, input) {
+    await assertManagerOwnsStore(managerId, storeId);
+    await assertCategoryActive(input.categoryId);
+    if (input.discountPrice !== undefined && input.discountPrice !== null &&
+      input.discountPrice >= input.price) {
+      throw new InvalidProductDataError('discountPrice must be less than price.');
+    }
+    const product = await Product.create({
+      ...input,
+      storeId: new mongoose.Types.ObjectId(storeId),
+      categoryId: new mongoose.Types.ObjectId(input.categoryId),
+    });
+    return toProductDto(product);
+  },
+  async updateForManager(managerId, storeId, id, input) {
+    await assertManagerOwnsStore(managerId, storeId);
+    if (input.categoryId) await assertCategoryActive(input.categoryId);
+    const product = await Product.findOne({
+      _id: id,
+      storeId: new mongoose.Types.ObjectId(storeId),
+    }).exec();
+    if (!product) return null;
+
+    const nextPrice = input.price ?? product.price;
+    const nextDiscountPrice = input.discountPrice === null
+      ? undefined
+      : input.discountPrice ?? product.discountPrice;
+    if (nextDiscountPrice !== undefined && nextDiscountPrice >= nextPrice) {
+      throw new InvalidProductDataError('discountPrice must be less than price.');
+    }
+
+    if (input.categoryId !== undefined) {
+      product.categoryId = new mongoose.Types.ObjectId(input.categoryId);
+    }
+    if (input.name !== undefined) product.name = input.name;
+    if (input.slug !== undefined) product.slug = input.slug;
+    if (input.description !== undefined) product.description = input.description;
+    if (input.imageUrl !== undefined) product.imageUrl = input.imageUrl;
+    if (input.unit !== undefined) product.unit = input.unit;
+    if (input.price !== undefined) product.price = input.price;
+    if (input.discountPrice !== undefined) {
+      product.discountPrice = input.discountPrice ?? undefined;
+    }
+    if (input.stock !== undefined) product.stock = input.stock;
+    if (input.isActive !== undefined) product.isActive = input.isActive;
+    await product.save();
+    return toProductDto(product);
+  },
+  async deactivateForManager(managerId, storeId, id) {
+    await assertManagerOwnsStore(managerId, storeId);
+    const product = await Product.findOneAndUpdate(
+      { _id: id, storeId: new mongoose.Types.ObjectId(storeId) },
+      { $set: { isActive: false } },
+      { new: true, runValidators: true },
+    ).exec();
+    return product ? toProductDto(product) : null;
+  },
+};
