@@ -6,6 +6,7 @@ import { exportJWK, generateKeyPair, SignJWT } from 'jose';
 import { createAuthenticate } from './authenticate.js';
 import { createUserRouter } from '../modules/user/user.route.js';
 import type {
+  UserOnboardingRepository,
   UserProfile,
   UserProfileRepository,
 } from '../modules/user/user.controller.js';
@@ -97,12 +98,60 @@ before(async () => {
       return updatedProfile;
     },
   };
+  const profilesBySubject = new Map<string, UserProfile>([
+    [
+      'identity-user-1',
+      {
+        name: 'Customer Name',
+        email: 'customer@example.invalid',
+        photoUrl: null,
+        role: 'customer',
+        status: 'active',
+      },
+    ],
+    [
+      'pending-manager',
+      {
+        name: 'Pending Manager',
+        email: 'pending@example.invalid',
+        photoUrl: null,
+        role: 'manager',
+        status: 'pending',
+      },
+    ],
+  ]);
+  const onboardingRepository: UserOnboardingRepository = {
+    async findProfileBySubject(subject) {
+      return profilesBySubject.get(subject) ?? null;
+    },
+    async createProfile(input) {
+      const profile: UserProfile = {
+        name: input.name,
+        email: input.email,
+        photoUrl: input.photoUrl,
+        role: input.role,
+        status: input.status,
+      };
+      const id = `backend-${input.authSubject}`;
+
+      profilesBySubject.set(input.authSubject, profile);
+      profiles.set(id, profile);
+      users.set(input.authSubject, {
+        id,
+        role: input.role,
+        status: input.status,
+      });
+
+      return { profile, created: true };
+    },
+  };
   testApp.use(
     '/api/v1/users',
     createUserRouter({
       authBaseUrl: baseUrl,
       findUserBySubject: async (subject) => users.get(subject) ?? null,
       profileRepository,
+      onboardingRepository,
     }),
   );
 
@@ -149,8 +198,23 @@ async function createToken(options: {
   issuer?: string;
   audience?: string;
   expiresAt?: number;
+  identityClaims?: {
+    name?: string;
+    email?: string;
+    image?: string | null;
+  };
 } = {}): Promise<string> {
-  return new SignJWT({ role: 'admin', userId: 'untrusted-user-id' })
+  const identityClaims = options.identityClaims ?? {
+    name: 'Signed In User',
+    email: 'signed-in@example.invalid',
+    image: null,
+  };
+
+  return new SignJWT({
+    role: 'admin',
+    userId: 'untrusted-user-id',
+    ...identityClaims,
+  })
     .setProtectedHeader({ alg: 'EdDSA', kid: 'test-key' })
     .setIssuer(options.issuer ?? baseUrl)
     .setAudience(options.audience ?? baseUrl)
@@ -272,8 +336,115 @@ test('GET /api/v1/users/me returns profiles for active, pending, and disabled us
   }
 });
 
-test('GET and PATCH /api/v1/users/me require a registered bearer identity', async () => {
+test('POST /api/v1/users/me creates active customers and pending managers from verified claims', async () => {
+  const registrations = [
+    {
+      subject: 'new-customer',
+      role: 'customer',
+      identityClaims: {
+        name: 'New Customer',
+        email: 'new-customer@example.invalid',
+        image: null,
+      },
+      expectedStatus: 'active',
+    },
+    {
+      subject: 'new-manager',
+      role: 'manager',
+      identityClaims: {
+        name: 'New Manager',
+        email: 'new-manager@example.invalid',
+        image: 'https://images.example.invalid/new-manager.jpg',
+      },
+      expectedStatus: 'pending',
+    },
+  ] as const;
+
+  for (const registration of registrations) {
+    const token = await createToken({
+      subject: registration.subject,
+      identityClaims: registration.identityClaims,
+    });
+    const response = await fetch(`${baseUrl}/api/v1/users/me`, {
+      method: 'POST',
+      headers: {
+        authorization: `Bearer ${token}`,
+        'content-type': 'application/json',
+      },
+      body: JSON.stringify({ requestedRole: registration.role }),
+    });
+
+    assert.equal(response.status, 201);
+    assert.deepEqual((await response.json()).data, {
+      name: registration.identityClaims.name,
+      email: registration.identityClaims.email,
+      photoUrl: registration.identityClaims.image,
+      role: registration.role,
+      status: registration.expectedStatus,
+    });
+  }
+});
+
+test('POST /api/v1/users/me is idempotent and does not change an existing role', async () => {
+  const token = await createToken({ subject: 'identity-user-1' });
+  const response = await fetch(`${baseUrl}/api/v1/users/me`, {
+    method: 'POST',
+    headers: {
+      authorization: `Bearer ${token}`,
+      'content-type': 'application/json',
+    },
+    body: JSON.stringify({ requestedRole: 'manager' }),
+  });
+
+  assert.equal(response.status, 200);
+  assert.deepEqual((await response.json()).data, {
+    name: 'Customer Name',
+    email: 'customer@example.invalid',
+    photoUrl: null,
+    role: 'customer',
+    status: 'active',
+  });
+});
+
+test('POST /api/v1/users/me rejects admin signup and incomplete verified claims', async () => {
+  const token = await createToken({ subject: 'invalid-registration' });
+  const invalidRoleResponse = await fetch(`${baseUrl}/api/v1/users/me`, {
+    method: 'POST',
+    headers: {
+      authorization: `Bearer ${token}`,
+      'content-type': 'application/json',
+    },
+    body: JSON.stringify({ requestedRole: 'admin' }),
+  });
+  assert.equal(invalidRoleResponse.status, 400);
+  assert.equal((await invalidRoleResponse.json()).error.code, 'VALIDATION_ERROR');
+
+  const incompleteToken = await createToken({
+    subject: 'incomplete-registration',
+    identityClaims: { name: 'Missing Email' },
+  });
+  const incompleteResponse = await fetch(`${baseUrl}/api/v1/users/me`, {
+    method: 'POST',
+    headers: {
+      authorization: `Bearer ${incompleteToken}`,
+      'content-type': 'application/json',
+    },
+    body: JSON.stringify({ requestedRole: 'customer' }),
+  });
+  assert.equal(incompleteResponse.status, 422);
+  assert.equal(
+    (await incompleteResponse.json()).error.code,
+    'IDENTITY_PROFILE_INCOMPLETE',
+  );
+});
+
+test('user profile routes require a verified bearer identity', async () => {
   const getResponse = await fetch(`${baseUrl}/api/v1/users/me`);
+  const postResponse = await fetch(`${baseUrl}/api/v1/users/me`, {
+    method: 'POST',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify({ requestedRole: 'customer' }),
+  });
   const patchResponse = await fetch(`${baseUrl}/api/v1/users/me`, {
     method: 'PATCH',
     headers: { 'content-type': 'application/json' },
@@ -281,6 +452,7 @@ test('GET and PATCH /api/v1/users/me require a registered bearer identity', asyn
   });
 
   assert.equal(getResponse.status, 401);
+  assert.equal(postResponse.status, 401);
   assert.equal(patchResponse.status, 401);
 });
 

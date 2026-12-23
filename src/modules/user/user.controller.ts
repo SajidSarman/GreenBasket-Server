@@ -1,6 +1,11 @@
 import type { RequestHandler } from 'express';
 import { User } from './user.model.js';
-import type { UserRole, UserStatus } from './user.types.js';
+import type {
+  RegistrationRole,
+  UserRole,
+  UserStatus,
+  VerifiedUserIdentity,
+} from './user.types.js';
 import { sendError, sendSuccess } from '../../utils/apiResponse.js';
 
 export interface UserProfile {
@@ -16,6 +21,23 @@ export interface UserProfileUpdate {
   photoUrl?: string | null;
 }
 
+export interface UserOnboardingInput extends Omit<UserProfile, 'photoUrl'> {
+  authSubject: string;
+  photoUrl: string | null;
+  role: RegistrationRole;
+  status: 'active' | 'pending';
+}
+
+export interface UserOnboardingResult {
+  profile: UserProfile;
+  created: boolean;
+}
+
+export interface UserOnboardingRepository {
+  findProfileBySubject(subject: string): Promise<UserProfile | null>;
+  createProfile(input: UserOnboardingInput): Promise<UserOnboardingResult>;
+}
+
 export interface UserProfileRepository {
   findProfileById(id: string): Promise<UserProfile | null>;
   updateActiveProfileById(
@@ -23,6 +45,90 @@ export interface UserProfileRepository {
     updates: UserProfileUpdate,
   ): Promise<UserProfile | null>;
 }
+
+export class EmailAlreadyExistsError extends Error {
+  constructor() {
+    super('A GreenBasket account already uses this email address.');
+    this.name = 'EmailAlreadyExistsError';
+  }
+}
+
+function toUserProfile(user: {
+  name: string;
+  email: string;
+  photoUrl?: string | null;
+  role: UserRole;
+  status: UserStatus;
+}): UserProfile {
+  return {
+    name: user.name,
+    email: user.email,
+    photoUrl: user.photoUrl ?? null,
+    role: user.role,
+    status: user.status,
+  };
+}
+
+function isDuplicateKeyError(error: unknown): error is {
+  code: number;
+  keyPattern?: unknown;
+} {
+  if (
+    typeof error !== 'object' ||
+    error === null ||
+    !('code' in error) ||
+    error.code !== 11000
+  ) {
+    return false;
+  }
+
+  return true;
+}
+
+function isDuplicateEmailError(error: unknown): boolean {
+  return (
+    isDuplicateKeyError(error) &&
+    typeof error.keyPattern === 'object' &&
+    error.keyPattern !== null &&
+    'email' in error.keyPattern
+  );
+}
+
+async function findOnboardingProfileBySubject(
+  subject: string,
+): Promise<UserProfile | null> {
+  const user = await User.findOne({ authSubject: subject })
+    .select('name email photoUrl role status')
+    .lean()
+    .exec();
+
+  return user ? toUserProfile(user) : null;
+}
+
+const userOnboardingRepository: UserOnboardingRepository = {
+  findProfileBySubject: findOnboardingProfileBySubject,
+  async createProfile(input) {
+    try {
+      const user = await User.create(input);
+      return { profile: toUserProfile(user), created: true };
+    } catch (error) {
+      if (isDuplicateKeyError(error)) {
+        const existingProfile = await findOnboardingProfileBySubject(
+          input.authSubject,
+        );
+        if (existingProfile) {
+          return { profile: existingProfile, created: false };
+        }
+
+        if (isDuplicateEmailError(error)) {
+          throw new EmailAlreadyExistsError();
+        }
+      }
+
+      throw error;
+    }
+  },
+};
 
 const userProfileRepository: UserProfileRepository = {
   async findProfileById(id) {
@@ -62,6 +168,131 @@ const userProfileRepository: UserProfileRepository = {
       : null;
   },
 };
+
+function parseRegistrationRole(body: unknown): RegistrationRole | null {
+  if (
+    typeof body !== 'object' ||
+    body === null ||
+    Array.isArray(body) ||
+    Object.keys(body).length !== 1 ||
+    !('requestedRole' in body)
+  ) {
+    return null;
+  }
+
+  return body.requestedRole === 'customer' || body.requestedRole === 'manager'
+    ? body.requestedRole
+    : null;
+}
+
+function parseIdentityProfile(
+  identity: VerifiedUserIdentity,
+): Omit<UserOnboardingInput, 'authSubject' | 'role' | 'status'> | null {
+  if (
+    typeof identity.name !== 'string' ||
+    typeof identity.email !== 'string'
+  ) {
+    return null;
+  }
+
+  const name = identity.name.trim();
+  const email = identity.email.trim().toLowerCase();
+  if (
+    name.length === 0 ||
+    name.length > 100 ||
+    email.length > 254 ||
+    !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)
+  ) {
+    return null;
+  }
+
+  let photoUrl: string | null = null;
+  if (identity.image !== null && identity.image !== undefined) {
+    if (typeof identity.image !== 'string') return null;
+
+    const image = identity.image.trim();
+    if (image.length > 2048) return null;
+    if (image.length > 0) {
+      try {
+        const url = new URL(image);
+        if (
+          (url.protocol !== 'http:' && url.protocol !== 'https:') ||
+          url.username.length > 0 ||
+          url.password.length > 0
+        ) {
+          return null;
+        }
+        photoUrl = image;
+      } catch {
+        return null;
+      }
+    }
+  }
+
+  return { name, email, photoUrl };
+}
+
+export function createPostCurrentUser(
+  repository: UserOnboardingRepository = userOnboardingRepository,
+): RequestHandler {
+  return async (req, res) => {
+    const identity = req.authIdentity;
+    if (!identity) {
+      sendError(res, 401, 'UNAUTHENTICATED', 'Authentication is required.');
+      return;
+    }
+
+    const role = parseRegistrationRole(req.body);
+    if (!role) {
+      sendError(
+        res,
+        400,
+        'VALIDATION_ERROR',
+        'requestedRole must be customer or manager.',
+      );
+      return;
+    }
+
+    const existingProfile = await repository.findProfileBySubject(identity.subject);
+    if (existingProfile) {
+      sendSuccess(res, existingProfile);
+      return;
+    }
+
+    const identityProfile = parseIdentityProfile(identity);
+    if (!identityProfile) {
+      sendError(
+        res,
+        422,
+        'IDENTITY_PROFILE_INCOMPLETE',
+        'The authenticated identity does not include a valid name and email.',
+      );
+      return;
+    }
+
+    try {
+      const result = await repository.createProfile({
+        ...identityProfile,
+        authSubject: identity.subject,
+        role,
+        status: role === 'customer' ? 'active' : 'pending',
+      });
+      sendSuccess(res, result.profile, result.created ? 201 : 200);
+    } catch (error) {
+      if (error instanceof EmailAlreadyExistsError) {
+        sendError(
+          res,
+          409,
+          'EMAIL_ALREADY_EXISTS',
+          'A GreenBasket account already uses this email address.',
+        );
+        return;
+      }
+
+      throw error;
+    }
+  };
+}
 
 function parseProfileUpdate(body: unknown): UserProfileUpdate | null {
   if (!body || typeof body !== 'object' || Array.isArray(body)) {

@@ -1,12 +1,16 @@
 import { createRemoteJWKSet, errors, jwtVerify } from 'jose';
 import type { RequestHandler } from 'express';
 import { User } from '../modules/user/user.model.js';
-import type { AuthenticatedUserRecord } from '../modules/user/user.types.js';
+import type {
+  AuthenticatedUserRecord,
+  VerifiedUserIdentity,
+} from '../modules/user/user.types.js';
 import { sendError } from '../utils/apiResponse.js';
 
 export interface AuthenticateOptions {
   authBaseUrl: string;
   allowInactive?: boolean;
+  allowUnregistered?: boolean;
   findUserBySubject?: (subject: string) => Promise<AuthenticatedUserRecord | null>;
 }
 
@@ -33,6 +37,7 @@ async function findBackendUserBySubject(
 export function createAuthenticate({
   authBaseUrl,
   allowInactive = false,
+  allowUnregistered = false,
   findUserBySubject = findBackendUserBySubject,
 }: AuthenticateOptions): RequestHandler {
   const jwks = createRemoteJWKSet(new URL('/api/auth/jwks', authBaseUrl));
@@ -46,7 +51,7 @@ export function createAuthenticate({
       return;
     }
 
-    let subject: string;
+    let identity: VerifiedUserIdentity;
     try {
       const { payload } = await jwtVerify(match[1], jwks, {
         issuer: authBaseUrl,
@@ -67,7 +72,12 @@ export function createAuthenticate({
         return;
       }
 
-      subject = payload.sub;
+      identity = {
+        subject: payload.sub,
+        name: payload.name,
+        email: payload.email,
+        image: payload.image,
+      };
     } catch (error) {
       if (error instanceof errors.JWKSTimeout || error instanceof TypeError) {
         sendError(res, 503, 'AUTH_PROVIDER_UNAVAILABLE', 'Authentication verification is temporarily unavailable.');
@@ -87,8 +97,14 @@ export function createAuthenticate({
       return;
     }
 
-    const user = await findUserBySubject(subject);
+    const user = await findUserBySubject(identity.subject);
     if (!user) {
+      if (allowUnregistered) {
+        req.authIdentity = identity;
+        next();
+        return;
+      }
+
       sendError(res, 403, 'USER_NOT_REGISTERED', 'No active GreenBasket account is linked to this identity.');
       return;
     }
@@ -104,6 +120,7 @@ export function createAuthenticate({
     }
 
     req.authUser = user;
+    req.authIdentity = identity;
     next();
   };
 }
