@@ -18,6 +18,10 @@ import { createPaymentRouter } from './modules/payment/payment.route.js';
 import { createStripeWebhookHandler } from './modules/payment/payment.controller.js';
 import type { PaymentService } from './modules/payment/payment.service.js';
 import { createStripePaymentService } from './modules/payment/payment.service.js';
+import { createAnalyticsRouter } from './modules/analytics/analytics.route.js';
+import type { AnalyticsRouterOptions } from './modules/analytics/analytics.route.js';
+import { createAdminRouter } from './modules/admin/admin.route.js';
+import type { AdminRouterOptions } from './modules/admin/admin.route.js';
 import { sendSuccess } from './utils/apiResponse.js';
 
 export interface StripeAppConfig {
@@ -33,6 +37,8 @@ export interface AppOptions extends UserRouterOptions {
   orderService?: OrderRouterOptions['service'];
   paymentService?: PaymentService;
   stripe?: StripeAppConfig;
+  analyticsRepository?: AnalyticsRouterOptions['repository'];
+  adminRepository?: AdminRouterOptions['repository'];
 }
 
 export function createApp(options?: AppOptions): express.Express {
@@ -111,6 +117,24 @@ export function createApp(options?: AppOptions): express.Express {
         service: paymentService,
       }));
     }
+    app.use(createAnalyticsRouter({
+      authBaseUrl: options.authBaseUrl,
+      ...(options.findUserBySubject
+        ? { findUserBySubject: options.findUserBySubject }
+        : {}),
+      ...(options.analyticsRepository
+        ? { repository: options.analyticsRepository }
+        : {}),
+    }));
+    app.use(createAdminRouter({
+      authBaseUrl: options.authBaseUrl,
+      ...(options.findUserBySubject
+        ? { findUserBySubject: options.findUserBySubject }
+        : {}),
+      ...(options.adminRepository
+        ? { repository: options.adminRepository }
+        : {}),
+    }));
   }
 
   app.use(notFound);

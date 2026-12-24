@@ -2,7 +2,7 @@
 
 ## 1. Purpose and scope
 
-This document is the source of truth for communication between the GreenBasket frontend and backend. It defines the planned Part 01 architecture and API surface only. It does not implement routes or application behavior.
+This document is the source of truth for communication between the GreenBasket frontend and backend. It defines the backend architecture and API contract for the GreenBasket server.
 
 The backend is responsible for authentication validation, authorization, data validation, prices, discounts, stock, order totals, payment state, and inventory. The frontend is responsible for presentation, navigation, form UX, client state, and displaying API results.
 
@@ -23,9 +23,9 @@ The backend is responsible for authentication validation, authorization, data va
 
 ### Existing implementation
 
-The server has a `src/app.ts` Express app and a separate `src/server.ts` startup entrypoint. It includes a health route, request/error middleware, Mongoose connection/configuration, Better Auth JWT verification, a backend User model, and role/store authorization helpers.
+The server has a `src/app.ts` Express app and a separate `src/server.ts` startup entrypoint with graceful shutdown. It includes environment configuration, Mongoose connection setup, a health route, JSON parsing, not-found and centralized error middleware, Better Auth JWT verification through remote JWKS, backend user synchronization and profile routes, and role/store authorization helpers.
 
-The Part 04 implementation was checked before this contract update. No store, category, or product model/controller/route code exists yet; the User model is the only feature model currently present. Endpoints in this contract for those features are planned and are not implemented APIs.
+Feature modules under `src/modules/` implement categories, stores, products, carts, orders, Stripe payments and webhooks, analytics overviews, and admin manager and transaction endpoints. The server includes real Mongoose models, scoped queries and aggregation pipelines, demo seed data in `src/seed.ts`, and automated tests covering authentication, authorization, catalogue, cart, order, payment, analytics, and admin behavior.
 
 ## 3. Target backend architecture
 
@@ -236,7 +236,7 @@ Only `name` and `photoUrl` are editable here. Reject other fields, including `em
 }
 ```
 
-## 7. Planned endpoints
+## 7. API endpoints
 
 ### Health
 
@@ -417,7 +417,7 @@ Paid orders cannot be cancelled. Customers may cancel only while an unpaid order
 
 For an unpaid Stripe order, the server first expires or confirms expiration of its Checkout Session. If Stripe reports the session completed/paid, cancellation is rejected with `ORDER_ALREADY_PAID` and stock is not restored. If expiration fails or cannot be confirmed, the order remains unchanged and the server returns retryable `503 PAYMENT_SESSION_EXPIRATION_FAILED`; stock is not restored. After expiration is confirmed, the server cancels the order and restores stock in a MongoDB transaction. This avoids holding a database transaction open during the Stripe request.
 
-Order creation reserves stock regardless of payment method. This order API does not create a Stripe Checkout Session or call Stripe; Stripe orders remain unpaid. A failed or declined payment does not release reserved stock. Until Stripe integration can confirm session expiration, cancellation of an unpaid Stripe order returns retryable `503 PAYMENT_SESSION_EXPIRATION_FAILED` and leaves the order and stock unchanged. After integration, a declined card retains its reservation while the Checkout Session is open; sessions expire approximately 31 minutes after creation. A verified `checkout.session.expired` event then cancels the associated unpaid Stripe order and restores its stock in a MongoDB transaction exactly once, guarded by order state and idempotent event processing.
+Order creation reserves stock regardless of payment method. `POST /api/v1/orders` does not create a Stripe Checkout Session or call Stripe; Stripe orders remain unpaid until payment is confirmed through the Stripe checkout and webhook flow. A failed or declined payment does not release reserved stock. An unpaid Stripe order retains its reservation while its Checkout Session is open; sessions expire approximately 31 minutes after creation. Cancellation of an unpaid Stripe order confirms session expiration with Stripe first and returns retryable `503 PAYMENT_SESSION_EXPIRATION_FAILED` when expiration cannot be confirmed, leaving the order and stock unchanged. A verified `checkout.session.expired` event cancels the associated unpaid Stripe order and restores its stock in a MongoDB transaction exactly once, guarded by order state and idempotent event processing.
 
 `paymentStatus` is `unpaid` or `paid`. Stripe payments become paid only after verified provider confirmation. Cash-on-delivery orders remain unpaid until the order transitions to `delivered`, at which point the backend marks them paid.
 
@@ -523,9 +523,29 @@ Status update request:
 | `GET` | `/api/v1/admin/stores` | Required | `admin` | List stores |
 | `POST` | `/api/v1/admin/stores` | Required | `admin` | Create a store and assign an eligible manager |
 | `PATCH` | `/api/v1/admin/stores/:id` | Required | `admin` | Update store and assignment fields |
-| `GET` | `/api/v1/admin/transactions` | Required | `admin` | List persisted payment transactions with optional status filter |
+| `GET` | `/api/v1/admin/transactions` | Required | `admin` | List Stripe and Cash on Delivery transactions with optional status filter |
 
 Admin endpoints do not accept or trust role, status, owner ID, or payment status supplied from a customer-facing request outside their explicit administrative DTO.
+
+Admin manager endpoints return manager DTOs with these fields:
+
+```json
+{
+  "id": "507f1f77bcf86cd799439014",
+  "name": "Manager Name",
+  "email": "manager@example.com",
+  "photoUrl": null,
+  "role": "manager",
+  "status": "pending",
+  "storeId": null,
+  "storeName": null,
+  "createdAt": "2026-12-22T00:00:00.000Z"
+}
+```
+
+- `GET /api/v1/admin/managers` returns an array of manager DTOs sorted by `createdAt` descending, then `_id` descending. `authSubject` is never returned. `photoUrl` is `null` when unset; `storeId` and `storeName` are `null` when the manager has no assigned store.
+- `PATCH /api/v1/admin/managers/:id/activate` requires a valid MongoDB ObjectId and no non-empty request body (`400 VALIDATION_ERROR` otherwise). Only a manager with `role: "manager"` and `status: "pending"` can be activated. Activation sets `status` to `"active"`, does not assign a store, and returns the updated manager DTO. A missing or non-manager user returns `404 NOT_FOUND`; a manager that is not pending returns `409 RESOURCE_CONFLICT`.
+- `PATCH /api/v1/admin/managers/:id/disable` uses the same ID/body validation. It applies to any manager whose `status` is not `"disabled"`, sets `status` to `"disabled"`, does not clear the manager's `storeId` or the store's `managerId`, and returns the updated manager DTO. A missing or non-manager user returns `404 NOT_FOUND`; a manager that is already disabled returns `409 RESOURCE_CONFLICT`.
 
 Admin category list query parameters: `page`, `limit`, `q`, and `sort`. Create/update body allowlists are `name`, `slug`, `description`, and `imageUrl`; category `isActive` is changed through the deactivate endpoint rather than arbitrary updates.
 
@@ -557,7 +577,9 @@ Admin overview response:
 
 `paidRevenue` and chart `revenue` are integer minor units and include only paid transactions. All overview charts cover the last 30 calendar days, grouped by day in the `Asia/Dhaka` timezone. Chart entries contain ISO `date` (`YYYY-MM-DD`), `orderCount`, and `revenue`; dates are ordered chronologically.
 
-Admin transaction list accepts `paymentStatus=unpaid|paid`, `page`, and `limit`. Invalid filter values return `VALIDATION_ERROR`.
+Admin transaction list accepts only `paymentStatus=unpaid|paid`, `page`, and `limit`. `page` defaults to `1` and must be an integer `>= 1`; `limit` defaults to `20` and must be an integer from `1` to `100`. Invalid or unknown query values return `400 VALIDATION_ERROR`.
+
+The transaction list is a union of persisted Stripe payment records and Cash on Delivery orders (`paymentMethod: "cash_on_delivery"`). The optional `paymentStatus` filter is applied to both sources. Results from both sources are ordered by `createdAt` descending, then `_id` descending, and paginated together with the standard pagination `meta` (`page`, `limit`, `total`, `totalPages`).
 
 Transaction response fields:
 
@@ -578,7 +600,7 @@ Transaction response fields:
 }
 ```
 
-Each transaction is returned with the standard pagination `meta`. `providerReference` and `paidAt` are `null` until applicable; cash-on-delivery has no Stripe provider reference.
+For Stripe records, `providerReference` is the persisted provider reference and `paidAt` is `null` until paid. For Cash on Delivery orders, both `id` and `orderId` are the order's `_id`; `orderNumber`, `customerId`, `storeId`, `paymentMethod: "cash_on_delivery"`, and `paymentStatus` come from the order; `amount` is `totals.total`; `currency` is `totals.currency`; `providerReference` is always `null` (COD has no Stripe provider reference); `createdAt` is the order's `createdAt`; and `paidAt` is the order's `updatedAt` when the order is paid, otherwise `null`.
 
 ### Customer dashboard
 
@@ -655,7 +677,7 @@ Manager overview response:
 }
 ```
 
-All manager overview fields and chart rows are scoped to the manager's database-assigned store. `recentOrders` contains `{ id, orderNumber, status, paymentStatus, total, currency, createdAt }`.
+All manager overview fields, `ordersByStatus`, `salesChart`, and `recentOrders` are scoped to the manager's database-assigned store. Low stock means `stock <= 5`; `lowStockProducts` counts products in that store whose `stock` satisfies `stock <= 5`. `totalProducts` counts all products in that store, `totalOrders` counts that store's orders, and `pendingOrders` counts those with status `pending`. `paidRevenue` is integer minor units summed from `totals.total` for that store's `paymentStatus: "paid"` orders. `salesChart` covers the last 30 calendar days in `Asia/Dhaka`, grouping by ISO `date` (`YYYY-MM-DD`) in chronological order with `orderCount` for all orders and `revenue` only for paid orders. `recentOrders` contains the 5 most recent orders for that store (`createdAt` descending, then `_id` descending) with fields `{ id, orderNumber, status, paymentStatus, total, currency, createdAt }`.
 
 ### Stripe payments
 
@@ -765,11 +787,9 @@ The backend and frontend may proceed in parallel after this contract.
 - Frontend Part 13 depends on manager/admin/customer APIs.
 - Frontend Part 14 depends on hardening and completed catalogue/dashboard integrations.
 
-## 12. Unresolved implementation decisions
+## 12. Open product and frontend decisions
 
-The following implementation or product details remain undecided:
+The following product and frontend integration details remain:
 
-1. Part 04 category, store, and product code does not exist yet; all related endpoints above remain planned contracts.
-2. The checkout return paths are defined above; the frontend must implement matching pages at those paths.
-3. The exact recovery behavior when Stripe Checkout Session creation fails after stock reservation still needs implementation.
-4. Stripe Checkout does not support a provider `failure_url`; `/checkout/fail` is only an application UI route.
+1. The checkout return paths are defined above; the frontend must implement matching pages at those paths.
+2. Stripe Checkout does not support a provider `failure_url`; `/checkout/fail` is only an application UI route.
