@@ -4,9 +4,10 @@
   "description": "",
   "main": "dist/server.js",
   "scripts": {
-    "dev": "tsx watch src/server.ts",
+    "dev": "nodemon --watch src --ext ts --exec tsx src/server.ts",
     "build": "tsc",
     "start": "node dist/server.js",
+    "seed": "tsx src/seed.ts",
     "typecheck": "tsc --noEmit",
     "test": "tsx --test src/app.test.ts src/middleware/authenticate.test.ts src/modules/catalog-admin.test.ts src/modules/product/product.test.ts src/modules/cart/cart.test.ts src/modules/order/order.test.ts"
   },

@@ -46,7 +46,18 @@ function parseProductQuery(
 ): ProductQueryOptions | null {
   const allowedFields = new Set(managerList
     ? ['page', 'limit', 'q', 'sort']
-    : ['page', 'limit', 'q', 'sort', 'category', 'store', 'minPrice', 'maxPrice', 'availability']);
+    : [
+        'page',
+        'limit',
+        'q',
+        'sort',
+        'category',
+        'store',
+        'minPrice',
+        'maxPrice',
+        'availability',
+        'hasDiscount',
+      ]);
   if (Object.keys(query).some((key) => !allowedFields.has(key))) return null;
 
   const parsedPage = parseInteger(query.page);
@@ -60,6 +71,7 @@ function parseProductQuery(
   const categoryId = query.category;
   const storeId = query.store;
   const availability = query.availability;
+  const hasDiscount = query.hasDiscount;
   if (
     page === null ||
     page < 1 ||
@@ -78,7 +90,8 @@ function parseProductQuery(
     (storeId !== undefined && !isMongoId(storeId)) ||
     (availability !== undefined &&
       availability !== 'in_stock' &&
-      availability !== 'out_of_stock')
+      availability !== 'out_of_stock') ||
+    (hasDiscount !== undefined && hasDiscount !== 'true')
   ) {
     return null;
   }
@@ -94,6 +107,7 @@ function parseProductQuery(
     ...(availability === 'in_stock' || availability === 'out_of_stock'
       ? { availability }
       : {}),
+    ...(hasDiscount === 'true' ? { hasDiscount: true } : {}),
     sort: isProductSort(sort) ? sort : 'createdAt:desc',
   };
 }

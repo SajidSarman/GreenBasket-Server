@@ -285,11 +285,12 @@ List query parameters:
 | `minPrice` | integer minor units | Optional, non-negative; inclusive |
 | `maxPrice` | integer minor units | Optional, non-negative; inclusive |
 | `availability` | `in_stock \| out_of_stock` | Optional |
+| `hasDiscount` | `true` | Optional; when true, returns products with a configured `discountPrice` |
 | `page` | integer | Optional, minimum 1; defaults to 1 |
 | `limit` | integer | Optional, bounded 1–100; defaults to 20 |
 | `sort` | enum | `createdAt:desc`, `price:asc`, `price:desc`, `name:asc` |
 
-Filters are combined with AND. Price filtering and `price:asc`/`price:desc` sorting use the customer price: `discountPrice` when present, otherwise `price`. Sorting is deterministic, using `_id` as the tie-breaker. Invalid or unknown query parameters are rejected. The result list is returned in `data`, with pagination fields in `meta`.
+Filters are combined with AND. `hasDiscount` accepts only the value `true`; other values are invalid. Price filtering and `price:asc`/`price:desc` sorting use the customer price: `discountPrice` when present, otherwise `price`. Sorting is deterministic, using `_id` as the tie-breaker. Invalid or unknown query parameters are rejected. The result list is returned in `data`, with pagination fields in `meta`.
 
 Product response fields:
 
@@ -297,7 +298,9 @@ Product response fields:
 {
   "_id": "507f1f77bcf86cd799439011",
   "storeId": "507f1f77bcf86cd799439012",
+  "storeName": "GreenBasket Market",
   "categoryId": "507f1f77bcf86cd799439013",
+  "categoryName": "Fresh Produce",
   "name": "Example product",
   "slug": "example-product",
   "description": "Example description",
@@ -310,7 +313,7 @@ Product response fields:
 }
 ```
 
-The public API returns only active products whose store and category are active.
+The public list and detail responses include `storeName` and `categoryName`. The public API returns only active products whose store and category are active.
 
 Product `price`, `discountPrice`, and price filters are integer minor units. `price` must be a positive safe integer; optional `discountPrice` must be a non-negative integer less than `price`. `stock` is a non-negative integer. Product `unit` is a non-empty string of at most 30 characters. Product slugs are unique within each store.
 

@@ -18,6 +18,11 @@ export interface ProductDto {
   isActive: boolean;
 }
 
+export interface PublicProductDto extends ProductDto {
+  storeName: string;
+  categoryName: string;
+}
+
 export interface ProductInput {
   categoryId?: string;
   name?: string;
@@ -46,17 +51,18 @@ export interface ProductQueryOptions {
   minPrice?: number;
   maxPrice?: number;
   availability?: 'in_stock' | 'out_of_stock';
+  hasDiscount?: boolean;
   sort: 'createdAt:desc' | 'price:asc' | 'price:desc' | 'name:asc';
 }
 
-export interface ProductPage {
-  items: ProductDto[];
+export interface ProductPage<TProduct = ProductDto> {
+  items: TProduct[];
   total: number;
 }
 
 export interface ProductRepository {
-  listPublic(options: ProductQueryOptions): Promise<ProductPage>;
-  findPublicById(id: string): Promise<ProductDto | null>;
+  listPublic(options: ProductQueryOptions): Promise<ProductPage<PublicProductDto>>;
+  findPublicById(id: string): Promise<PublicProductDto | null>;
   listForManager(storeId: string, options: ProductQueryOptions): Promise<ProductPage>;
   createForManager(
     managerId: string,
@@ -141,6 +147,9 @@ function buildPublicMatch(options: ProductQueryOptions): Record<string, unknown>
   }
   if (options.availability === 'in_stock') match.stock = { $gt: 0 };
   if (options.availability === 'out_of_stock') match.stock = 0;
+  if (options.hasDiscount) {
+    match.discountPrice = { $exists: true, $ne: null };
+  }
   if (options.q) {
     const expression = new RegExp(escapeRegex(options.q), 'i');
     match.$or = [
@@ -159,7 +168,7 @@ function publicRelationStages(): mongoose.PipelineStage[] {
         from: Store.collection.name,
         localField: 'storeId',
         foreignField: '_id',
-        pipeline: [{ $match: { status: 'active' } }, { $project: { _id: 1 } }],
+        pipeline: [{ $match: { status: 'active' } }, { $project: { _id: 1, name: 1 } }],
         as: '_activeStore',
       },
     },
@@ -169,7 +178,7 @@ function publicRelationStages(): mongoose.PipelineStage[] {
         from: Category.collection.name,
         localField: 'categoryId',
         foreignField: '_id',
-        pipeline: [{ $match: { isActive: true } }, { $project: { _id: 1 } }],
+        pipeline: [{ $match: { isActive: true } }, { $project: { _id: 1, name: 1 } }],
         as: '_activeCategory',
       },
     },
@@ -177,7 +186,7 @@ function publicRelationStages(): mongoose.PipelineStage[] {
   ];
 }
 
-const publicProjection = {
+const productProjection = {
   _id: { $toString: '$_id' },
   storeId: { $toString: '$storeId' },
   categoryId: { $toString: '$categoryId' },
@@ -190,6 +199,12 @@ const publicProjection = {
   discountPrice: { $ifNull: ['$discountPrice', null] },
   stock: 1,
   isActive: 1,
+};
+
+const publicProjection = {
+  ...productProjection,
+  storeName: { $arrayElemAt: ['$_activeStore.name', 0] },
+  categoryName: { $arrayElemAt: ['$_activeCategory.name', 0] },
 };
 
 export function buildPublicListPipeline(
@@ -269,7 +284,7 @@ export const productRepository: ProductRepository = {
   async listPublic(options) {
     const pipeline = buildPublicListPipeline(options);
     const [result] = await Product.aggregate<{
-      items: ProductDto[];
+      items: PublicProductDto[];
       total: Array<{ count: number }>;
     }>(pipeline).exec();
     return {
@@ -279,7 +294,7 @@ export const productRepository: ProductRepository = {
   },
   async findPublicById(id) {
     const pipeline = buildPublicDetailPipeline(id);
-    const [product] = await Product.aggregate<ProductDto>(pipeline).exec();
+    const [product] = await Product.aggregate<PublicProductDto>(pipeline).exec();
     return product ?? null;
   },
   async listForManager(storeId, options) {
@@ -372,7 +387,7 @@ function buildManagerListPipeline(
     { $sort: getSort(options.sort, '_effectivePrice') },
     { $skip: (options.page - 1) * options.limit },
     { $limit: options.limit },
-    { $project: publicProjection },
+    { $project: productProjection },
   );
   return pipeline;
 }
