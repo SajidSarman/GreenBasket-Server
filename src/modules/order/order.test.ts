@@ -15,9 +15,11 @@ import type {
   OrderResponse,
   OrderScope,
   OrderTransaction,
+  StripeCancellationGuard,
 } from './order.service.js';
 import {
   DELIVERY_FEE_MINOR_UNITS,
+  StripeSessionUnavailableError,
   buildOrderProductPipeline,
   createOrderService,
 } from './order.service.js';
@@ -41,6 +43,8 @@ let baseUrl: string;
 let privateKey: Awaited<ReturnType<typeof generateKeyPair>>['privateKey'];
 let users: Map<string, AuthenticatedUserRecord>;
 let database: FakeOrderRepository;
+let stripeGuardCalls: string[];
+let stripeGuardBehavior: (orderId: string) => Promise<'expired' | 'paid'>;
 
 function makeProduct(
   id: string,
@@ -323,10 +327,20 @@ before(async () => {
     }],
     ['identity-admin', { id: adminId, role: 'admin', status: 'active' }],
   ]);
+  stripeGuardCalls = [];
+  stripeGuardBehavior = async () => {
+    throw new StripeSessionUnavailableError();
+  };
+  const stripeCancellation: StripeCancellationGuard = {
+    expireOrderSession: async (orderId) => {
+      stripeGuardCalls.push(orderId);
+      return stripeGuardBehavior(orderId);
+    },
+  };
   const apiApp = createApp({
     authBaseUrl,
     findUserBySubject: async (subject) => users.get(subject) ?? null,
-    orderService: createOrderService(database),
+    orderService: createOrderService(database, { stripeCancellation }),
   });
   apiServer = await new Promise<Server>((resolve) => {
     const listeningServer = apiApp.listen(0, () => resolve(listeningServer));
@@ -510,6 +524,10 @@ test('order creation rejects invalid payloads, empty carts, cross-store carts, a
 
 test('Stripe orders remain unpaid and cancellation failure preserves order and reserved stock', async () => {
   database.reset();
+  stripeGuardCalls = [];
+  stripeGuardBehavior = async () => {
+    throw new StripeSessionUnavailableError();
+  };
   database.carts.set(customerOneId, [{ productId: productOneId, quantity: 2 }]);
   const createResponse = await request('/api/v1/orders', 'identity-customer-one', {
     method: 'POST',
@@ -545,6 +563,7 @@ test('Stripe orders remain unpaid and cancellation failure preserves order and r
   );
   assert.equal(database.orders.get(order.id)?.status, 'pending');
   assert.equal(database.products.get(productOneId)?.stock, 8);
+  assert.deepEqual(stripeGuardCalls, [order.id, order.id]);
 });
 
 test('customer reads and cancellation enforce ownership and restore stock once', async () => {
@@ -774,4 +793,117 @@ test('order lists use bounded pagination and validate status/update request shap
     body: JSON.stringify({ status: 'delivered', paymentStatus: 'paid' }),
   });
   assert.equal(invalidStatusResponse.status, 400);
+});
+
+test('Stripe cancellation expires checkout before the transaction and restores stock once', async () => {
+  database.reset();
+  stripeGuardCalls = [];
+  database.carts.set(customerOneId, [{ productId: productOneId, quantity: 2 }]);
+  const createResponse = await request('/api/v1/orders', 'identity-customer-one', {
+    method: 'POST',
+    body: JSON.stringify(createOrderBody('stripe')),
+  });
+  const order = (await createResponse.json()).data as OrderResponse;
+  assert.equal(database.products.get(productOneId)?.stock, 8);
+
+  stripeGuardBehavior = async (orderId) => {
+    assert.equal(orderId, order.id);
+    assert.equal(database.orders.get(order.id)?.status, 'pending');
+    assert.equal(database.products.get(productOneId)?.stock, 8);
+    return 'expired';
+  };
+
+  const cancelResponse = await request(
+    `/api/v1/orders/${order.id}/cancel`,
+    'identity-customer-one',
+    { method: 'PATCH' },
+  );
+  assert.equal(cancelResponse.status, 200);
+  assert.equal((await cancelResponse.json()).data.status, 'cancelled');
+  assert.equal(database.products.get(productOneId)?.stock, 10);
+  assert.deepEqual(stripeGuardCalls, [order.id]);
+
+  const secondCancelResponse = await request(
+    `/api/v1/orders/${order.id}/cancel`,
+    'identity-customer-one',
+    { method: 'PATCH' },
+  );
+  assert.equal(secondCancelResponse.status, 422);
+  assert.equal((await secondCancelResponse.json()).error.code, 'INVALID_ORDER_STATUS');
+  assert.equal(database.products.get(productOneId)?.stock, 10);
+  assert.deepEqual(stripeGuardCalls, [order.id]);
+});
+
+test('Stripe cancellation rejects completed or paid sessions without restoring stock', async () => {
+  database.reset();
+  stripeGuardCalls = [];
+  database.carts.set(customerOneId, [{ productId: productOneId, quantity: 2 }]);
+  const createResponse = await request('/api/v1/orders', 'identity-customer-one', {
+    method: 'POST',
+    body: JSON.stringify(createOrderBody('stripe')),
+  });
+  const order = (await createResponse.json()).data as OrderResponse;
+  stripeGuardBehavior = async () => 'paid';
+
+  const customerCancel = await request(
+    `/api/v1/orders/${order.id}/cancel`,
+    'identity-customer-one',
+    { method: 'PATCH' },
+  );
+  assert.equal(customerCancel.status, 409);
+  assert.equal((await customerCancel.json()).error.code, 'ORDER_ALREADY_PAID');
+  assert.equal(database.orders.get(order.id)?.status, 'pending');
+  assert.equal(database.orders.get(order.id)?.paymentStatus, 'unpaid');
+  assert.equal(database.products.get(productOneId)?.stock, 8);
+
+  const managerCancel = await request(
+    `/api/v1/manager/orders/${order.id}/status`,
+    'identity-manager-one',
+    { method: 'PATCH', body: JSON.stringify({ status: 'cancelled' }) },
+  );
+  assert.equal(managerCancel.status, 409);
+  assert.equal((await managerCancel.json()).error.code, 'ORDER_ALREADY_PAID');
+  assert.equal(database.products.get(productOneId)?.stock, 8);
+  assert.deepEqual(stripeGuardCalls, [order.id, order.id]);
+});
+
+test('Stripe cancellation returns retryable 503 on provider failure and skips provider for paid orders', async () => {
+  database.reset();
+  stripeGuardCalls = [];
+  database.carts.set(customerOneId, [{ productId: productOneId, quantity: 2 }]);
+  const createResponse = await request('/api/v1/orders', 'identity-customer-one', {
+    method: 'POST',
+    body: JSON.stringify(createOrderBody('stripe')),
+  });
+  const order = (await createResponse.json()).data as OrderResponse;
+  stripeGuardBehavior = async () => {
+    throw new StripeSessionUnavailableError();
+  };
+
+  const failedExpiration = await request(
+    `/api/v1/orders/${order.id}/cancel`,
+    'identity-customer-one',
+    { method: 'PATCH' },
+  );
+  assert.equal(failedExpiration.status, 503);
+  assert.equal(
+    (await failedExpiration.json()).error.code,
+    'PAYMENT_SESSION_EXPIRATION_FAILED',
+  );
+  assert.equal(database.orders.get(order.id)?.status, 'pending');
+  assert.equal(database.products.get(productOneId)?.stock, 8);
+
+  const storedOrder = database.orders.get(order.id);
+  assert.ok(storedOrder);
+  storedOrder.paymentStatus = 'paid';
+  stripeGuardCalls = [];
+  const paidCancel = await request(
+    `/api/v1/orders/${order.id}/cancel`,
+    'identity-customer-one',
+    { method: 'PATCH' },
+  );
+  assert.equal(paidCancel.status, 409);
+  assert.equal((await paidCancel.json()).error.code, 'ORDER_ALREADY_PAID');
+  assert.equal(database.products.get(productOneId)?.stock, 8);
+  assert.deepEqual(stripeGuardCalls, []);
 });

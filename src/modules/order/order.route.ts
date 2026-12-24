@@ -3,13 +3,14 @@ import { createAuthenticate } from '../../middleware/authenticate.js';
 import type { AuthenticateOptions } from '../../middleware/authenticate.js';
 import { requireCustomer, requireManager } from '../../middleware/authorize.js';
 import { createOrderHandlers } from './order.controller.js';
-import type { OrderService } from './order.service.js';
+import type { OrderService, StripeCancellationGuard } from './order.service.js';
 import { createOrderService } from './order.service.js';
 
 export interface OrderRouterOptions {
   authBaseUrl: string;
   findUserBySubject?: AuthenticateOptions['findUserBySubject'];
   service?: OrderService;
+  stripeCancellation?: StripeCancellationGuard;
 }
 
 export function createOrderRouter(options: OrderRouterOptions): Router {
@@ -20,7 +21,12 @@ export function createOrderRouter(options: OrderRouterOptions): Router {
       ? { findUserBySubject: options.findUserBySubject }
       : {}),
   });
-  const handlers = createOrderHandlers(options.service ?? createOrderService());
+  const service = options.service ?? createOrderService(undefined, {
+    ...(options.stripeCancellation
+      ? { stripeCancellation: options.stripeCancellation }
+      : {}),
+  });
+  const handlers = createOrderHandlers(service);
 
   router.post('/api/v1/orders', authenticate, requireCustomer, handlers.create);
   router.get('/api/v1/orders', authenticate, handlers.listVisible);

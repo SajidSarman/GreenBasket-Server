@@ -5,6 +5,11 @@ export interface EnvironmentConfig {
   nodeEnv: 'development' | 'test' | 'production';
 }
 
+export interface StripeConfig {
+  secretKey: string;
+  webhookSecret: string;
+}
+
 function readRequiredString(name: 'MONGODB_URI' | 'BETTER_AUTH_URL'): string {
   const value = process.env[name]?.trim();
 
@@ -72,5 +77,34 @@ export function getEnvironmentConfig(): EnvironmentConfig {
     betterAuthBaseUrl: readBetterAuthBaseUrl(nodeEnv),
     port: readPort(),
     nodeEnv,
+  };
+}
+
+function readStripeSecretKey(): string {
+  const value = process.env.STRIPE_SECRET_KEY?.trim();
+  if (!value) {
+    throw new Error('Missing required environment variable: STRIPE_SECRET_KEY');
+  }
+  if (!value.startsWith('sk_test_')) {
+    throw new Error('Invalid environment variable: STRIPE_SECRET_KEY');
+  }
+  return value;
+}
+
+function readStripeWebhookSecret(): string {
+  const value = process.env.STRIPE_WEBHOOK_SECRET?.trim();
+  if (!value) {
+    throw new Error('Missing required environment variable: STRIPE_WEBHOOK_SECRET');
+  }
+  if (!value.startsWith('whsec_')) {
+    throw new Error('Invalid environment variable: STRIPE_WEBHOOK_SECRET');
+  }
+  return value;
+}
+
+export function getStripeConfig(): StripeConfig {
+  return {
+    secretKey: readStripeSecretKey(),
+    webhookSecret: readStripeWebhookSecret(),
   };
 }

@@ -115,6 +115,14 @@ export interface CreateOrderInput {
   paymentMethod: PaymentMethod;
 }
 
+export interface StripeCancellationGuard {
+  expireOrderSession(orderId: string): Promise<'expired' | 'paid'>;
+}
+
+export interface OrderServiceOptions {
+  stripeCancellation?: StripeCancellationGuard;
+}
+
 export interface OrderService {
   create(customerId: string, input: CreateOrderInput): Promise<OrderResponse>;
   listCustomer(customerId: string, query: OrderPageQuery): Promise<OrderPage>;
@@ -175,7 +183,7 @@ export class InvalidOrderStatusError extends Error {
 
 export class StripeSessionUnavailableError extends Error {
   constructor() {
-    super('Stripe session expiration cannot be confirmed yet; retry after payment integration is available.');
+    super('Stripe session expiration cannot be confirmed yet; retry later.');
     this.name = 'StripeSessionUnavailableError';
   }
 }
@@ -480,16 +488,33 @@ function nextStatus(current: OrderStatus): OrderStatus | undefined {
 
 export function createOrderService(
   repository: OrderRepository = orderRepository,
+  options: OrderServiceOptions = {},
 ): OrderService {
+  const stripeCancellation = options.stripeCancellation;
+
+  function validateCancellation(
+    order: OrderResponse,
+    allowedStatuses: OrderStatus[],
+  ): void {
+    if (order.paymentStatus === 'paid') throw new OrderAlreadyPaidError();
+    if (!allowedStatuses.includes(order.status)) throw new InvalidOrderStatusError();
+  }
+
+  async function confirmStripeExpiration(order: OrderResponse): Promise<void> {
+    if (order.paymentMethod !== 'stripe') return;
+    if (!stripeCancellation) throw new StripeSessionUnavailableError();
+    const result = await stripeCancellation.expireOrderSession(order.id);
+    if (result === 'paid') throw new OrderAlreadyPaidError();
+    if (result !== 'expired') throw new StripeSessionUnavailableError();
+  }
+
   async function cancelOrder(
     transaction: OrderTransaction,
     order: OrderResponse,
     scope: OrderScope,
     allowedStatuses: OrderStatus[],
   ): Promise<OrderResponse> {
-    if (order.paymentStatus === 'paid') throw new OrderAlreadyPaidError();
-    if (!allowedStatuses.includes(order.status)) throw new InvalidOrderStatusError();
-    if (order.paymentMethod === 'stripe') throw new StripeSessionUnavailableError();
+    validateCancellation(order, allowedStatuses);
 
     const cancelled = await transaction.updateStatus(
       order.id,
@@ -617,12 +642,16 @@ export function createOrderService(
       return order;
     },
     async cancelCustomer(customerId, orderId) {
+      const order = await repository.findCustomerOrder(orderId, customerId);
+      if (!order) throw new OrderNotFoundError();
+      validateCancellation(order, ['pending']);
+      await confirmStripeExpiration(order);
       return repository.withTransaction(async (transaction) => {
-        const order = await transaction.findCustomerOrder(orderId, customerId);
-        if (!order) throw new OrderNotFoundError();
+        const currentOrder = await transaction.findCustomerOrder(orderId, customerId);
+        if (!currentOrder) throw new OrderNotFoundError();
         return cancelOrder(
           transaction,
-          order,
+          currentOrder,
           { customerId },
           ['pending'],
         );
@@ -632,18 +661,26 @@ export function createOrderService(
       return repository.listManagerOrders(storeId, query);
     },
     async updateManagerStatus(storeId, orderId, status) {
-      return repository.withTransaction(async (transaction) => {
-        const order = await transaction.findManagerOrder(orderId, storeId);
+      if (status === 'cancelled') {
+        const order = await repository.findManagerOrder(orderId, storeId);
         if (!order) throw new OrderNotFoundError();
-        if (status === 'cancelled') {
+        validateCancellation(order, ['pending', 'confirmed', 'processing']);
+        await confirmStripeExpiration(order);
+        return repository.withTransaction(async (transaction) => {
+          const currentOrder = await transaction.findManagerOrder(orderId, storeId);
+          if (!currentOrder) throw new OrderNotFoundError();
           return cancelOrder(
             transaction,
-            order,
+            currentOrder,
             { storeId },
             ['pending', 'confirmed', 'processing'],
           );
-        }
+        });
+      }
 
+      return repository.withTransaction(async (transaction) => {
+        const order = await transaction.findManagerOrder(orderId, storeId);
+        if (!order) throw new OrderNotFoundError();
         if (nextStatus(order.status) !== status) throw new InvalidOrderStatusError();
         const paymentStatus = status === 'delivered' &&
           order.paymentMethod === 'cash_on_delivery'

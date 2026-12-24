@@ -14,7 +14,16 @@ import { createOrderRouter } from './modules/order/order.route.js';
 import type { OrderRouterOptions } from './modules/order/order.route.js';
 import { createUserRouter } from './modules/user/user.route.js';
 import type { UserRouterOptions } from './modules/user/user.route.js';
+import { createPaymentRouter } from './modules/payment/payment.route.js';
+import { createStripeWebhookHandler } from './modules/payment/payment.controller.js';
+import type { PaymentService } from './modules/payment/payment.service.js';
+import { createStripePaymentService } from './modules/payment/payment.service.js';
 import { sendSuccess } from './utils/apiResponse.js';
+
+export interface StripeAppConfig {
+  secretKey: string;
+  webhookSecret: string;
+}
 
 export interface AppOptions extends UserRouterOptions {
   categoryRepository?: CategoryRouterOptions['repository'];
@@ -22,12 +31,29 @@ export interface AppOptions extends UserRouterOptions {
   productRepository?: ProductRouterOptions['repository'];
   cartService?: CartRouterOptions['service'];
   orderService?: OrderRouterOptions['service'];
+  paymentService?: PaymentService;
+  stripe?: StripeAppConfig;
 }
 
 export function createApp(options?: AppOptions): express.Express {
   const app = express();
+  const paymentService = options?.paymentService ??
+    (options?.stripe
+      ? createStripePaymentService({
+          secretKey: options.stripe.secretKey,
+          webhookSecret: options.stripe.webhookSecret,
+          authBaseUrl: options.authBaseUrl,
+        })
+      : undefined);
 
   app.use(cors());
+  if (paymentService) {
+    app.post(
+      '/api/v1/webhooks/stripe',
+      express.raw({ type: '*/*', limit: '1mb' }),
+      createStripeWebhookHandler(paymentService),
+    );
+  }
   app.use(express.json({ limit: '100kb' }));
 
   app.get('/health', (_req, res) => {
@@ -74,7 +100,17 @@ export function createApp(options?: AppOptions): express.Express {
         ? { findUserBySubject: options.findUserBySubject }
         : {}),
       ...(options.orderService ? { service: options.orderService } : {}),
+      ...(paymentService ? { stripeCancellation: paymentService } : {}),
     }));
+    if (paymentService) {
+      app.use('/api/v1/payments', createPaymentRouter({
+        authBaseUrl: options.authBaseUrl,
+        ...(options.findUserBySubject
+          ? { findUserBySubject: options.findUserBySubject }
+          : {}),
+        service: paymentService,
+      }));
+    }
   }
 
   app.use(notFound);

@@ -1,7 +1,7 @@
 import 'dotenv/config';
 import { createApp } from './app.js';
 import { disconnectDatabase, connectDatabase } from './config/db.js';
-import { getEnvironmentConfig } from './config/env.js';
+import { getEnvironmentConfig, getStripeConfig } from './config/env.js';
 import type { Server } from 'node:http';
 
 let server: Server | undefined;
@@ -9,10 +9,14 @@ let shuttingDown = false;
 
 async function start(): Promise<void> {
   const config = getEnvironmentConfig();
+  const stripe = getStripeConfig();
 
   await connectDatabase(config.mongoUri);
 
-  const app = createApp({ authBaseUrl: config.betterAuthBaseUrl });
+  const app = createApp({
+    authBaseUrl: config.betterAuthBaseUrl,
+    stripe,
+  });
   server = app.listen(config.port, () => {
     console.log(`Server listening on port ${config.port}`);
   });
