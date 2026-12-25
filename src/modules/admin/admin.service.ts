@@ -196,7 +196,7 @@ export const adminRepository: AdminRepository = {
     const updated = await User.findOneAndUpdate(
       { _id: objectId, role: 'manager', status: 'pending' },
       { $set: { status: 'active' } },
-      { new: true, runValidators: true },
+      { returnDocument: 'after', runValidators: true },
     )
       .select('_id')
       .lean()
@@ -216,7 +216,7 @@ export const adminRepository: AdminRepository = {
     const updated = await User.findOneAndUpdate(
       { _id: objectId, role: 'manager', status: { $ne: 'disabled' } },
       { $set: { status: 'disabled' } },
-      { new: true, runValidators: true },
+      { returnDocument: 'after', runValidators: true },
     )
       .select('_id')
       .lean()

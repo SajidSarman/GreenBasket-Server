@@ -152,16 +152,19 @@ before(async () => {
   users = new Map([
     ['identity-customer-one', {
       id: customerOneId,
+      email: 'customer-one@example.invalid',
       role: 'customer',
       status: 'active',
     }],
     ['identity-customer-two', {
       id: customerTwoId,
+      email: 'customer-two@example.invalid',
       role: 'customer',
       status: 'active',
     }],
     ['identity-manager', {
       id: '555555555555555555555555',
+      email: 'manager@example.invalid',
       role: 'manager',
       status: 'active',
       storeId: activeStoreId,

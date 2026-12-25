@@ -368,7 +368,7 @@ export const productRepository: ProductRepository = {
     const product = await Product.findOneAndUpdate(
       { _id: id, storeId: new mongoose.Types.ObjectId(storeId) },
       { $set: { isActive: false } },
-      { new: true, runValidators: true },
+      { returnDocument: 'after', runValidators: true },
     ).exec();
     return product ? toProductDto(product) : null;
   },

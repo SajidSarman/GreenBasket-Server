@@ -311,21 +311,38 @@ before(async () => {
   authBaseUrl = `http://127.0.0.1:${authAddress.port}`;
 
   users = new Map([
-    ['identity-customer-one', { id: customerOneId, role: 'customer', status: 'active' }],
-    ['identity-customer-two', { id: customerTwoId, role: 'customer', status: 'active' }],
+    ['identity-customer-one', {
+      id: customerOneId,
+      email: 'customer-one@example.invalid',
+      role: 'customer',
+      status: 'active',
+    }],
+    ['identity-customer-two', {
+      id: customerTwoId,
+      email: 'customer-two@example.invalid',
+      role: 'customer',
+      status: 'active',
+    }],
     ['identity-manager-one', {
       id: managerOneId,
+      email: 'manager-one@example.invalid',
       role: 'manager',
       status: 'active',
       storeId: storeOneId,
     }],
     ['identity-manager-two', {
       id: managerTwoId,
+      email: 'manager-two@example.invalid',
       role: 'manager',
       status: 'active',
       storeId: storeTwoId,
     }],
-    ['identity-admin', { id: adminId, role: 'admin', status: 'active' }],
+    ['identity-admin', {
+      id: adminId,
+      email: 'admin@example.invalid',
+      role: 'admin',
+      status: 'active',
+    }],
   ]);
   stripeGuardCalls = [];
   stripeGuardBehavior = async () => {

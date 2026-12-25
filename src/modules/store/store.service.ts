@@ -86,7 +86,7 @@ async function assignEligibleManager(
       $or: [{ storeId: { $exists: false } }, { storeId: null }],
     },
     { $set: { storeId } },
-    { new: true, session },
+    { returnDocument: 'after', session },
   )
     .select('_id')
     .lean()
@@ -157,7 +157,7 @@ export const storeRepository: StoreRepository = {
             storeId: store._id,
           },
           { $unset: { storeId: 1 } },
-          { new: true, session },
+          { returnDocument: 'after', session },
         )
           .select('_id')
           .lean()

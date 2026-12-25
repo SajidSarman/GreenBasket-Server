@@ -114,7 +114,7 @@ const cartStorage: CartStorage = {
           })),
         },
       },
-      { upsert: true, new: true, runValidators: true, setDefaultsOnInsert: true },
+      { upsert: true, returnDocument: 'after', runValidators: true, setDefaultsOnInsert: true },
     ).exec();
   },
   async clear(customerId) {

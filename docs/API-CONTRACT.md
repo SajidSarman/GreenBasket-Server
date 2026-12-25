@@ -700,7 +700,36 @@ Checkout request:
 }
 ```
 
-The server verifies order ownership and recalculates the payable amount before creating a provider session. Browser-provided amount, currency, discount, and payment status are rejected.
+Checkout response (`200`):
+
+```json
+{
+  "success": true,
+  "data": {
+    "orderId": "507f1f77bcf86cd799439014",
+    "orderNumber": "GB-202600001",
+    "paymentId": "507f1f77bcf86cd799439015",
+    "providerReference": "cs_test_a1B2c3D4",
+    "checkoutUrl": "https://checkout.stripe.com/c/pay/cs_test_a1B2c3D4",
+    "amount": 24000,
+    "currency": "BDT"
+  }
+}
+```
+
+The response `data` fields are:
+
+- `orderId`: the backend order ID being paid.
+- `orderNumber`: the order's human-readable order number.
+- `paymentId`: the persisted backend payment record ID.
+- `providerReference`: the Stripe Checkout Session ID.
+- `checkoutUrl`: the Stripe-hosted Checkout URL to redirect the customer to.
+- `amount`: the server-calculated payable amount in integer minor units.
+- `currency`: the ISO 4217 currency code.
+
+The response does not include `paymentStatus`, `paidAt`, or any client-trusted payment state; payment confirmation still comes only from verified Stripe webhooks.
+
+The server verifies order ownership and recalculates the payable amount before creating a provider session. Browser-provided amount, currency, discount, payment status, and email are rejected. Stripe Checkout Session `customer_email` is taken only from the authenticated backend user record, never from the request body or JWT email claims.
 
 The server constructs Stripe Checkout return URLs from the existing `BETTER_AUTH_URL` server environment variable, which is also the frontend origin for this application. Configure it as the frontend origin (scheme and host, without a path); production must use HTTPS. Clients cannot supply arbitrary redirect URLs:
 

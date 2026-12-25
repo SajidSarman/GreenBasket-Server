@@ -6,6 +6,7 @@ export interface StripeCheckoutSessionRequest {
   orderId: string;
   orderNumber: string;
   customerId: string;
+  customerEmail: string;
   amount: number;
   currency: string;
   expiresAt: number;
@@ -138,6 +139,7 @@ export function createStripeClient(options: StripeClientOptions): StripeProvider
       form.set('cancel_url', input.cancelUrl);
       form.set('expires_at', String(input.expiresAt));
       form.set('client_reference_id', input.orderId);
+      form.set('customer_email', input.customerEmail);
       form.set('metadata[orderId]', input.orderId);
       form.set('metadata[orderNumber]', input.orderNumber);
       form.set('metadata[customerId]', input.customerId);

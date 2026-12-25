@@ -217,10 +217,21 @@ before(async () => {
   authBaseUrl = `http://127.0.0.1:${authAddress.port}`;
 
   users = new Map([
-    ['identity-admin', { id: 'admin-user-id', role: 'admin', status: 'active' }],
-    ['identity-customer', { id: 'customer-user-id', role: 'customer', status: 'active' }],
+    ['identity-admin', {
+      id: 'admin-user-id',
+      email: 'admin@example.invalid',
+      role: 'admin',
+      status: 'active',
+    }],
+    ['identity-customer', {
+      id: 'customer-user-id',
+      email: 'customer@example.invalid',
+      role: 'customer',
+      status: 'active',
+    }],
     ['identity-manager', {
       id: 'manager-user-id',
+      email: 'manager@example.invalid',
       role: 'manager',
       status: 'active',
       storeId: activeStoreId,

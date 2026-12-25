@@ -33,6 +33,8 @@ import type {
 
 const customerOneId = 'aaaaaaaaaaaaaaaaaaaaaaaa';
 const customerTwoId = 'bbbbbbbbbbbbbbbbbbbbbbbb';
+const customerOneEmail = 'customer.one@example.invalid';
+const customerTwoEmail = 'customer.two@example.invalid';
 const storeId = '111111111111111111111111';
 const orderOneId = '444444444444444444444444';
 const productOneId = '333333333333333333333333';
@@ -298,7 +300,11 @@ class FakeStripeProvider implements StripeProvider {
 }
 
 function createToken(subject: string): Promise<string> {
-  return new SignJWT({ role: 'admin', userId: 'untrusted-user-id' })
+  return new SignJWT({
+    role: 'admin',
+    userId: 'untrusted-user-id',
+    email: 'token-supplied@example.invalid',
+  })
     .setProtectedHeader({ alg: 'EdDSA', kid: 'payment-test-key' })
     .setIssuer(authBaseUrl)
     .setAudience(authBaseUrl)
@@ -400,8 +406,18 @@ before(async () => {
   authBaseUrl = `http://127.0.0.1:${authAddress.port}`;
 
   users = new Map([
-    ['identity-customer-one', { id: customerOneId, role: 'customer', status: 'active' }],
-    ['identity-customer-two', { id: customerTwoId, role: 'customer', status: 'active' }],
+    ['identity-customer-one', {
+      id: customerOneId,
+      email: customerOneEmail,
+      role: 'customer',
+      status: 'active',
+    }],
+    ['identity-customer-two', {
+      id: customerTwoId,
+      email: customerTwoEmail,
+      role: 'customer',
+      status: 'active',
+    }],
   ]);
 
   paymentService = createPaymentService({
@@ -496,6 +512,8 @@ test('checkout creates a Checkout Session only for the server-calculated order a
   assert.ok(providerRequest);
   assert.equal(providerRequest.amount, 11000);
   assert.equal(providerRequest.currency, 'BDT');
+  assert.equal(providerRequest.customerEmail, customerOneEmail);
+  assert.notEqual(providerRequest.customerEmail, 'token-supplied@example.invalid');
   assert.equal(
     providerRequest.successUrl,
     `${authBaseUrl}/checkout/success?session_id={CHECKOUT_SESSION_ID}`,
@@ -524,6 +542,14 @@ test('checkout creates a Checkout Session only for the server-calculated order a
   });
   assert.equal(injectedAmount.status, 400);
   assert.equal((await injectedAmount.json()).error.code, 'VALIDATION_ERROR');
+
+  const injectedEmail = await request('/api/v1/payments/stripe/checkout', 'identity-customer-one', {
+    method: 'POST',
+    body: JSON.stringify({ orderId: orderOneId, customerEmail: 'attacker@example.invalid' }),
+  });
+  assert.equal(injectedEmail.status, 400);
+  assert.equal((await injectedEmail.json()).error.code, 'VALIDATION_ERROR');
+  assert.equal(stripeProvider.createdRequests.length, 1);
 });
 
 test('checkout rejects paid, cancelled, and non-Stripe orders', async () => {
@@ -559,19 +585,19 @@ test('repeated checkout expires the previous session and does not replace a comp
   repository.reset();
   stripeProvider.reset();
   repository.seedOrder();
-  const first = await paymentService.createCheckout(customerOneId, orderOneId);
+  const first = await paymentService.createCheckout(customerOneId, orderOneId, customerOneEmail);
   assert.equal(first.providerReference, 'cs_test_1');
 
   stripeProvider.expireResult = { status: 'complete', paymentStatus: 'paid' };
   await assert.rejects(
-    paymentService.createCheckout(customerOneId, orderOneId),
+    paymentService.createCheckout(customerOneId, orderOneId, customerOneEmail),
     PaymentOrderAlreadyPaidError,
   );
   assert.deepEqual(stripeProvider.expireCalls, ['cs_test_1']);
   assert.equal(stripeProvider.createdRequests.length, 1);
 
   stripeProvider.expireResult = { status: 'expired', paymentStatus: 'unpaid' };
-  const second = await paymentService.createCheckout(customerOneId, orderOneId);
+  const second = await paymentService.createCheckout(customerOneId, orderOneId, customerOneEmail);
   assert.equal(second.providerReference, 'cs_test_2');
   assert.deepEqual(stripeProvider.expireCalls, ['cs_test_1', 'cs_test_1']);
   const payment = await repository.findPaymentByOrderId(orderOneId);
@@ -582,7 +608,7 @@ test('webhook rejects invalid signatures without changing payment or order state
   repository.reset();
   stripeProvider.reset();
   repository.seedOrder();
-  await paymentService.createCheckout(customerOneId, orderOneId);
+  await paymentService.createCheckout(customerOneId, orderOneId, customerOneEmail);
   const payload = JSON.stringify(completedEvent('evt_invalid_sig', 'cs_test_1'));
   const wrongSecretSignature = signPayload(payload, 'whsec_attacker_secret');
   const validSignature = signPayload(payload);
@@ -620,7 +646,7 @@ test('verified completed event marks order paid and duplicate event is idempoten
   repository.reset();
   stripeProvider.reset();
   repository.seedOrder();
-  await paymentService.createCheckout(customerOneId, orderOneId);
+  await paymentService.createCheckout(customerOneId, orderOneId, customerOneEmail);
 
   const payload = JSON.stringify(completedEvent('evt_completed_1', 'cs_test_1'));
   const first = await postWebhook(payload, signPayload(payload));
@@ -660,7 +686,7 @@ test('verified expired event cancels the unpaid order and restores stock exactly
   repository.reset();
   stripeProvider.reset();
   repository.seedOrder();
-  await paymentService.createCheckout(customerOneId, orderOneId);
+  await paymentService.createCheckout(customerOneId, orderOneId, customerOneEmail);
 
   const payload = JSON.stringify(expiredEvent('evt_expired_1', 'cs_test_1'));
   const first = await postWebhook(payload, signPayload(payload));
@@ -697,7 +723,7 @@ test('expired event does not cancel paid orders and unpaid completed sessions do
   repository.reset();
   stripeProvider.reset();
   repository.seedOrder();
-  await paymentService.createCheckout(customerOneId, orderOneId);
+  await paymentService.createCheckout(customerOneId, orderOneId, customerOneEmail);
 
   const unpaidCompletedPayload = JSON.stringify({
     id: 'evt_unpaid_complete',
@@ -732,7 +758,7 @@ test('webhook retry is processed after a processing failure instead of being ski
   repository.reset();
   stripeProvider.reset();
   repository.seedOrder();
-  await paymentService.createCheckout(customerOneId, orderOneId);
+  await paymentService.createCheckout(customerOneId, orderOneId, customerOneEmail);
 
   const payload = JSON.stringify(expiredEvent('evt_retry_failure', 'cs_test_1'));
   repository.failNextTransaction = true;
@@ -767,11 +793,11 @@ test('expired event for a replaced Checkout Session does not cancel the order or
   repository.reset();
   stripeProvider.reset();
   repository.seedOrder();
-  const first = await paymentService.createCheckout(customerOneId, orderOneId);
+  const first = await paymentService.createCheckout(customerOneId, orderOneId, customerOneEmail);
   assert.equal(first.providerReference, 'cs_test_1');
 
   stripeProvider.expireResult = { status: 'expired', paymentStatus: 'unpaid' };
-  const second = await paymentService.createCheckout(customerOneId, orderOneId);
+  const second = await paymentService.createCheckout(customerOneId, orderOneId, customerOneEmail);
   assert.equal(second.providerReference, 'cs_test_2');
   assert.deepEqual(stripeProvider.expireCalls, ['cs_test_1']);
 
@@ -801,7 +827,7 @@ test('checkout requests a Checkout Session expiry about 31 minutes after creatio
   repository.reset();
   stripeProvider.reset();
   repository.seedOrder();
-  await paymentService.createCheckout(customerOneId, orderOneId);
+  await paymentService.createCheckout(customerOneId, orderOneId, customerOneEmail);
 
   const expectedExpiresAt =
     Math.floor(new Date('2026-12-23T00:00:00.000Z').getTime() / 1000) +
@@ -830,6 +856,7 @@ test('checkout requests a Checkout Session expiry about 31 minutes after creatio
   assert.equal(capturedUrl, 'https://api.stripe.com/v1/checkout/sessions');
   const body = new URLSearchParams(String(capturedInit?.body));
   assert.equal(body.get('expires_at'), String(expectedExpiresAt));
+  assert.equal(body.get('customer_email'), customerOneEmail);
   assert.equal(body.get('line_items[0][price_data][unit_amount]'), '11000');
 });
 
@@ -837,7 +864,7 @@ test('expireOrderSession confirms expiration, withholds paid sessions, and retri
   repository.reset();
   stripeProvider.reset();
   repository.seedOrder();
-  await paymentService.createCheckout(customerOneId, orderOneId);
+  await paymentService.createCheckout(customerOneId, orderOneId, customerOneEmail);
 
   stripeProvider.expireResult = { status: 'expired', paymentStatus: 'unpaid' };
   assert.equal(await paymentService.expireOrderSession(orderOneId), 'expired');

@@ -18,7 +18,7 @@ async function findBackendUserBySubject(
   subject: string,
 ): Promise<AuthenticatedUserRecord | null> {
   const user = await User.findOne({ authSubject: subject })
-    .select('_id role status storeId')
+    .select('_id email role status storeId')
     .lean()
     .exec();
 
@@ -28,6 +28,7 @@ async function findBackendUserBySubject(
 
   return {
     id: user._id.toString(),
+    email: user.email,
     role: user.role,
     status: user.status,
     ...(user.storeId ? { storeId: user.storeId.toString() } : {}),

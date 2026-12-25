@@ -14,6 +14,7 @@ export interface VerifiedUserIdentity {
 
 export interface AuthenticatedUser {
   id: string;
+  email: string;
   role: UserRole;
   status: UserStatus;
   storeId?: string;

@@ -151,7 +151,7 @@ const userProfileRepository: UserProfileRepository = {
     const user = await User.findOneAndUpdate(
       { _id: id, status: 'active' },
       { $set: updates },
-      { new: true, runValidators: true },
+      { returnDocument: 'after', runValidators: true },
     )
       .select('name email photoUrl role status')
       .lean()

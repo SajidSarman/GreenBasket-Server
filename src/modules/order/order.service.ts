@@ -374,7 +374,7 @@ function createMongooseTransaction(session: Awaited<ReturnType<typeof mongoose.s
       const order = await Order.findOneAndUpdate(
         filter,
         { $set: update },
-        { new: true, runValidators: true, session },
+        { returnDocument: 'after', runValidators: true, session },
       ).exec();
       return order ? toOrderResponse(order) : null;
     },

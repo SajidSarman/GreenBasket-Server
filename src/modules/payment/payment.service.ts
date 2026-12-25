@@ -108,7 +108,11 @@ export interface StripeWebhookResult {
 }
 
 export interface PaymentService {
-  createCheckout(customerId: string, orderId: string): Promise<StripeCheckoutResponse>;
+  createCheckout(
+    customerId: string,
+    orderId: string,
+    customerEmail: string,
+  ): Promise<StripeCheckoutResponse>;
   handleWebhook(rawBody: Buffer, signatureHeader: string | undefined): Promise<StripeWebhookResult>;
   expireOrderSession(orderId: string): Promise<'expired' | 'paid'>;
 }
@@ -283,7 +287,7 @@ function createMongoosePaymentTransaction(
           status: { $ne: 'cancelled' },
         },
         { $set: { status: 'cancelled' } },
-        { new: true, runValidators: true, session },
+        { returnDocument: 'after', runValidators: true, session },
       ).exec();
       return order ? toPaymentOrderInfo(order) : null;
     },
@@ -342,7 +346,7 @@ const mongoPaymentRepository: PaymentRepository = {
             paidAt: null,
           },
         },
-        { upsert: true, new: true, runValidators: true, setDefaultsOnInsert: true },
+        { upsert: true, returnDocument: 'after', runValidators: true, setDefaultsOnInsert: true },
       ).exec();
       return toPaymentView(payment);
     } catch (error) {
@@ -508,7 +512,7 @@ export function createPaymentService(options: PaymentServiceOptions): PaymentSer
   }
 
   return {
-    async createCheckout(customerId, orderId) {
+    async createCheckout(customerId, orderId, customerEmail) {
       if (!isMongoId(orderId)) throw new PaymentOrderNotFoundError();
       const order = await repository.findCustomerOrder(orderId, customerId);
       if (!order) throw new PaymentOrderNotFoundError();
@@ -539,6 +543,7 @@ export function createPaymentService(options: PaymentServiceOptions): PaymentSer
         orderId: order.id,
         orderNumber: order.orderNumber,
         customerId,
+        customerEmail,
         amount,
         currency: order.totals.currency,
         expiresAt: Math.floor(now().getTime() / 1000) + CHECKOUT_SESSION_TTL_SECONDS,

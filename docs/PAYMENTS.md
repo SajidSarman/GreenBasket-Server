@@ -8,8 +8,8 @@ GreenBasket uses **Stripe Checkout Sessions** (`mode: 'payment'`), as required b
 - Checkout hosts the card form, 3-D Secure / authentication, and payment-method UI,
   keeping PCI-sensitive card data out of GreenBasket's frontend and backend.
 - The session binds the payable amount to server-side `price_data` created from the
-  order's server-calculated total; no client-supplied amount, currency, or status is
-  accepted.
+  order's server-calculated total; no client-supplied amount, currency, status, or
+  email is accepted.
 - The session ID is the persisted `providerReference`, and Stripe's signed webhook
   events (`checkout.session.completed`, `checkout.session.expired`) are authoritative
   for payment state.
@@ -44,8 +44,10 @@ Stripe Checkout return URLs:
      and verifies it matches the stored server totals;
    - expires any previous unpaid Checkout Session for the order;
    - creates a Checkout Session for that server-calculated amount in `bdt`
-     (minor units / poisha), sets `expires_at` to 31 minutes after creation, and
-     upserts the `Payment` record with the session ID.
+     (minor units / poisha), sets `customer_email` from the authenticated backend
+     user record (never from the request body or JWT email claims),
+     sets `expires_at` to 31 minutes after creation, and upserts the `Payment`
+     record with the session ID.
 3. `POST /api/v1/webhooks/stripe` verifies `Stripe-Signature` against the raw request
    body and a 5-minute timestamp tolerance, then:
    - claims the event ID in `stripewebhookevents`; duplicate event IDs return `200`

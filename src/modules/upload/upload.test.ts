@@ -170,9 +170,25 @@ before(async () => {
   authBaseUrl = `http://127.0.0.1:${authAddress.port}`;
 
   users = new Map([
-    ['identity-manager', { id: managerId, role: 'manager', status: 'active', storeId }],
-    ['identity-admin', { id: adminId, role: 'admin', status: 'active' }],
-    ['identity-customer', { id: customerId, role: 'customer', status: 'active' }],
+    ['identity-manager', {
+      id: managerId,
+      email: 'manager@example.invalid',
+      role: 'manager',
+      status: 'active',
+      storeId,
+    }],
+    ['identity-admin', {
+      id: adminId,
+      email: 'admin@example.invalid',
+      role: 'admin',
+      status: 'active',
+    }],
+    ['identity-customer', {
+      id: customerId,
+      email: 'customer@example.invalid',
+      role: 'customer',
+      status: 'active',
+    }],
   ]);
 
   const started = await startTestApi();

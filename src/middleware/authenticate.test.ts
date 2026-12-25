@@ -34,16 +34,37 @@ before(async () => {
   publicJwk.use = 'sig';
 
   users = new Map([
-    ['identity-user-1', { id: 'backend-user-1', role: 'customer', status: 'active' }],
-    ['pending-manager', { id: 'backend-pending-manager', role: 'manager', status: 'pending' }],
-    ['disabled-customer', { id: 'backend-disabled', role: 'customer', status: 'disabled' }],
+    ['identity-user-1', {
+      id: 'backend-user-1',
+      email: 'customer@example.invalid',
+      role: 'customer',
+      status: 'active',
+    }],
+    ['pending-manager', {
+      id: 'backend-pending-manager',
+      email: 'pending@example.invalid',
+      role: 'manager',
+      status: 'pending',
+    }],
+    ['disabled-customer', {
+      id: 'backend-disabled',
+      email: 'disabled@example.invalid',
+      role: 'customer',
+      status: 'disabled',
+    }],
     ['identity-manager', {
       id: 'backend-manager',
+      email: 'manager@example.invalid',
       role: 'manager',
       status: 'active',
       storeId: 'assigned-store',
     }],
-    ['identity-admin', { id: 'backend-admin', role: 'admin', status: 'active' }],
+    ['identity-admin', {
+      id: 'backend-admin',
+      email: 'admin@example.invalid',
+      role: 'admin',
+      status: 'active',
+    }],
   ]);
   profiles = new Map([
     ['backend-user-1', {
@@ -138,6 +159,7 @@ before(async () => {
       profiles.set(id, profile);
       users.set(input.authSubject, {
         id,
+        email: input.email,
         role: input.role,
         status: input.status,
       });
@@ -234,6 +256,7 @@ test('verified subject maps to backend user and ignores token role/userId claims
   assert.equal(response.status, 200);
   assert.deepEqual(body.data, {
     id: 'backend-user-1',
+    email: 'customer@example.invalid',
     role: 'customer',
     status: 'active',
   });

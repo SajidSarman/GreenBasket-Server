@@ -119,7 +119,7 @@ const categoryRepository: CategoryRepository = {
     const category = await Category.findByIdAndUpdate(
       id,
       { $set: input },
-      { new: true, runValidators: true },
+      { returnDocument: 'after', runValidators: true },
     ).exec();
     return category ? toCategoryDto(category) : null;
   },
@@ -127,7 +127,7 @@ const categoryRepository: CategoryRepository = {
     const category = await Category.findByIdAndUpdate(
       id,
       { $set: { isActive: false } },
-      { new: true, runValidators: true },
+      { returnDocument: 'after', runValidators: true },
     ).exec();
     return category ? toCategoryDto(category) : null;
   },

@@ -66,8 +66,12 @@ export function createStripeCheckoutHandler(service: PaymentService): RequestHan
       sendError(res, 401, 'UNAUTHENTICATED', 'Authentication is required.');
       return;
     }
+    if (!user.email) {
+      sendError(res, 401, 'UNAUTHENTICATED', 'The authenticated user record is incomplete.');
+      return;
+    }
     try {
-      const result = await service.createCheckout(user.id, req.body.orderId);
+      const result = await service.createCheckout(user.id, req.body.orderId, user.email);
       sendSuccess(res, result, 200);
     } catch (error) {
       if (sendPaymentError(res, error)) return;
