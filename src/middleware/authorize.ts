@@ -2,7 +2,7 @@ import type { Request, RequestHandler } from 'express';
 import type { UserRole } from '../modules/user/user.types.js';
 import { sendError } from '../utils/apiResponse.js';
 
-function requireRole(role: UserRole): RequestHandler {
+function requireAnyRole(...roles: UserRole[]): RequestHandler {
   return (req, res, next) => {
     const user = req.authUser;
 
@@ -21,13 +21,8 @@ function requireRole(role: UserRole): RequestHandler {
       return;
     }
 
-    if (user.role !== role) {
+    if (!roles.includes(user.role)) {
       sendError(res, 403, 'FORBIDDEN', 'You are not allowed to access this resource.');
-      return;
-    }
-
-    if (role === 'manager' && !user.storeId) {
-      sendError(res, 403, 'MANAGER_STORE_NOT_ASSIGNED', 'No store is assigned to this manager.');
       return;
     }
 
@@ -35,9 +30,24 @@ function requireRole(role: UserRole): RequestHandler {
   };
 }
 
-export const requireCustomer = requireRole('customer');
-export const requireManager = requireRole('manager');
-export const requireAdmin = requireRole('admin');
+function requireManagerRole(): RequestHandler {
+  const checkRole = requireAnyRole('manager');
+
+  return (req, res, next) => {
+    checkRole(req, res, () => {
+      if (!req.authUser?.storeId) {
+        sendError(res, 403, 'MANAGER_STORE_NOT_ASSIGNED', 'No store is assigned to this manager.');
+        return;
+      }
+      next();
+    });
+  };
+}
+
+export const requireCustomer = requireAnyRole('customer');
+export const requireManager = requireManagerRole();
+export const requireAdmin = requireAnyRole('admin');
+export const requireManagerOrAdmin = requireAnyRole('manager', 'admin');
 
 export function managerOwnsStore(req: Request, resourceStoreId: string): boolean {
   const user = req.authUser;

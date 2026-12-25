@@ -10,7 +10,16 @@ export interface StripeConfig {
   webhookSecret: string;
 }
 
-function readRequiredString(name: 'MONGODB_URI' | 'BETTER_AUTH_URL'): string {
+export interface UploadConfig {
+  imgbbApiKey: string;
+}
+
+export interface AssistantConfig {
+  geminiApiKey: string;
+  geminiModel: string;
+}
+
+function readRequiredString(name: string): string {
   const value = process.env[name]?.trim();
 
   if (!value) {
@@ -106,5 +115,28 @@ export function getStripeConfig(): StripeConfig {
   return {
     secretKey: readStripeSecretKey(),
     webhookSecret: readStripeWebhookSecret(),
+  };
+}
+
+export const DEFAULT_GEMINI_MODEL = 'gemini-helium';
+
+function readGeminiModel(): string {
+  const value = process.env.GEMINI_MODEL?.trim() || DEFAULT_GEMINI_MODEL;
+  if (!/^[a-z0-9][a-z0-9._-]{0,99}$/i.test(value)) {
+    throw new Error('Invalid environment variable: GEMINI_MODEL');
+  }
+  return value;
+}
+
+export function getUploadConfig(): UploadConfig {
+  return {
+    imgbbApiKey: readRequiredString('IMGBB_API_KEY'),
+  };
+}
+
+export function getAssistantConfig(): AssistantConfig {
+  return {
+    geminiApiKey: readRequiredString('GEMINI_API_KEY'),
+    geminiModel: readGeminiModel(),
   };
 }

@@ -22,11 +22,30 @@ import { createAnalyticsRouter } from './modules/analytics/analytics.route.js';
 import type { AnalyticsRouterOptions } from './modules/analytics/analytics.route.js';
 import { createAdminRouter } from './modules/admin/admin.route.js';
 import type { AdminRouterOptions } from './modules/admin/admin.route.js';
+import { createUploadRouter } from './modules/upload/upload.route.js';
+import { createImgbbClient } from './modules/upload/imgbb.client.js';
+import { createImageUploadService } from './modules/upload/upload.service.js';
+import type { ImageUploadService } from './modules/upload/upload.service.js';
+import { createAssistantRouter } from './modules/assistant/assistant.route.js';
+import { createGeminiClient } from './modules/assistant/gemini.client.js';
+import { createAssistantService } from './modules/assistant/assistant.service.js';
+import type { AssistantService } from './modules/assistant/assistant.service.js';
+import { DEFAULT_GEMINI_MODEL } from './config/env.js';
+import type { RateLimiter } from './utils/rateLimiter.js';
 import { sendSuccess } from './utils/apiResponse.js';
 
 export interface StripeAppConfig {
   secretKey: string;
   webhookSecret: string;
+}
+
+export interface ImgbbAppConfig {
+  apiKey: string;
+}
+
+export interface GeminiAppConfig {
+  apiKey: string;
+  model?: string;
 }
 
 export interface AppOptions extends UserRouterOptions {
@@ -39,6 +58,12 @@ export interface AppOptions extends UserRouterOptions {
   stripe?: StripeAppConfig;
   analyticsRepository?: AnalyticsRouterOptions['repository'];
   adminRepository?: AdminRouterOptions['repository'];
+  uploadService?: ImageUploadService;
+  imgbb?: ImgbbAppConfig;
+  uploadRateLimiter?: RateLimiter;
+  assistantService?: AssistantService;
+  gemini?: GeminiAppConfig;
+  assistantRateLimiter?: RateLimiter;
 }
 
 export function createApp(options?: AppOptions): express.Express {
@@ -49,6 +74,21 @@ export function createApp(options?: AppOptions): express.Express {
           secretKey: options.stripe.secretKey,
           webhookSecret: options.stripe.webhookSecret,
           authBaseUrl: options.authBaseUrl,
+        })
+      : undefined);
+  const uploadService = options?.uploadService ??
+    (options?.imgbb
+      ? createImageUploadService({
+          provider: createImgbbClient({ apiKey: options.imgbb.apiKey }),
+        })
+      : undefined);
+  const assistantService = options?.assistantService ??
+    (options?.gemini
+      ? createAssistantService({
+          provider: createGeminiClient({
+            apiKey: options.gemini.apiKey,
+            model: options.gemini.model ?? DEFAULT_GEMINI_MODEL,
+          }),
         })
       : undefined);
 
@@ -135,6 +175,30 @@ export function createApp(options?: AppOptions): express.Express {
         ? { repository: options.adminRepository }
         : {}),
     }));
+    if (uploadService) {
+      app.use('/api/v1/uploads', createUploadRouter({
+        authBaseUrl: options.authBaseUrl,
+        ...(options.findUserBySubject
+          ? { findUserBySubject: options.findUserBySubject }
+          : {}),
+        service: uploadService,
+        ...(options.uploadRateLimiter
+          ? { rateLimiter: options.uploadRateLimiter }
+          : {}),
+      }));
+    }
+    if (assistantService) {
+      app.use('/api/v1/assistant', createAssistantRouter({
+        authBaseUrl: options.authBaseUrl,
+        ...(options.findUserBySubject
+          ? { findUserBySubject: options.findUserBySubject }
+          : {}),
+        service: assistantService,
+        ...(options.assistantRateLimiter
+          ? { rateLimiter: options.assistantRateLimiter }
+          : {}),
+      }));
+    }
   }
 
   app.use(notFound);

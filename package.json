@@ -9,7 +9,7 @@
     "start": "node dist/server.js",
     "seed": "tsx src/seed.ts",
     "typecheck": "tsc --noEmit",
-    "test": "tsx --test src/app.test.ts src/middleware/authenticate.test.ts src/modules/catalog-admin.test.ts src/modules/product/product.test.ts src/modules/cart/cart.test.ts src/modules/order/order.test.ts src/modules/payment/payment.test.ts src/modules/analytics/analytics.test.ts src/modules/admin/admin.test.ts"
+    "test": "tsx --test src/app.test.ts src/middleware/authenticate.test.ts src/modules/catalog-admin.test.ts src/modules/product/product.test.ts src/modules/cart/cart.test.ts src/modules/order/order.test.ts src/modules/payment/payment.test.ts src/modules/analytics/analytics.test.ts src/modules/admin/admin.test.ts src/modules/upload/upload.test.ts src/modules/assistant/assistant.test.ts"
   },
   "keywords": [],
   "author": "",

@@ -1,7 +1,12 @@
 import 'dotenv/config';
 import { createApp } from './app.js';
 import { disconnectDatabase, connectDatabase } from './config/db.js';
-import { getEnvironmentConfig, getStripeConfig } from './config/env.js';
+import {
+  getAssistantConfig,
+  getEnvironmentConfig,
+  getStripeConfig,
+  getUploadConfig,
+} from './config/env.js';
 import type { Server } from 'node:http';
 
 let server: Server | undefined;
@@ -10,12 +15,19 @@ let shuttingDown = false;
 async function start(): Promise<void> {
   const config = getEnvironmentConfig();
   const stripe = getStripeConfig();
+  const upload = getUploadConfig();
+  const assistant = getAssistantConfig();
 
   await connectDatabase(config.mongoUri);
 
   const app = createApp({
     authBaseUrl: config.betterAuthBaseUrl,
     stripe,
+    imgbb: { apiKey: upload.imgbbApiKey },
+    gemini: {
+      apiKey: assistant.geminiApiKey,
+      model: assistant.geminiModel,
+    },
   });
   server = app.listen(config.port, () => {
     console.log(`Server listening on port ${config.port}`);

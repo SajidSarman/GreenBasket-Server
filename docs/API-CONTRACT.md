@@ -110,9 +110,11 @@ All successful and error bodies use JSON:
 | `403` | Authenticated but not authorized |
 | `404` | Resource not found or not visible |
 | `409` | State or resource conflict |
+| `413` | Request payload exceeds the allowed size |
 | `422` | Input is valid but violates a domain rule |
 | `429` | Too many requests |
 | `500` | Unexpected server failure |
+| `503` | An external provider or dependency is temporarily unavailable |
 
 ### Stable error codes
 
@@ -144,6 +146,10 @@ All successful and error bodies use JSON:
 | `AUTH_PROVIDER_UNAVAILABLE` | 503 |
 | `PAYMENT_SIGNATURE_INVALID` | 400 |
 | `PAYMENT_SESSION_EXPIRATION_FAILED` | 503 |
+| `UNSUPPORTED_IMAGE_TYPE` | 400 |
+| `PAYLOAD_TOO_LARGE` | 413 |
+| `IMAGE_UPLOAD_FAILED` | 503 |
+| `ASSISTANT_UNAVAILABLE` | 503 |
 | `RATE_LIMITED` | 429 |
 | `INTERNAL_ERROR` | 500 |
 
@@ -714,7 +720,50 @@ The Stripe webhook uses the raw request body for signature verification. Event I
 |---|---|---|---|---|
 | `POST` | `/api/v1/uploads/image` | Required | `manager`, `admin` | Upload an allowed image through the server |
 
-The upload validates MIME type and size, and uploads only to the server-configured image provider. Uploaded URLs are returned to the authorized caller.
+The endpoint requires an active `manager` or `admin` backend user. Customers receive `403 FORBIDDEN`; pending and disabled accounts are rejected by the shared account-status rules.
+
+Request: `multipart/form-data` containing exactly one file part named `image`:
+
+```text
+Content-Type: multipart/form-data; boundary=...
+Content-Disposition: form-data; name="image"; filename="product.png"
+Content-Type: image/png
+```
+
+- Allowed detected image types are JPEG (`image/jpeg`), PNG (`image/png`), WebP (`image/webp`), and GIF (`image/gif`). The server detects the type from the file bytes. If a part `Content-Type` is supplied, it must match the detected type; an `image/jpg` alias is normalized to `image/jpeg`.
+- Maximum image size is **5 MB** (`5 * 1024 * 1024` bytes). The multipart body parser allows up to 5 MB plus 64 KB of multipart overhead; larger request bodies return `413 PAYLOAD_TOO_LARGE`.
+- Arbitrary remote image URLs, JSON bodies, additional form fields or additional file parts are rejected. Empty files and malformed multipart bodies return `400 VALIDATION_ERROR`.
+- Rate limit: **20 upload requests per 60-second window per authenticated user**. The limit is enforced in memory per server process and returns `429 RATE_LIMITED` with a `Retry-After` header in seconds when exhausted. A provider rate-limit response is also mapped to `429 RATE_LIMITED` with `Retry-After` when the provider supplies a valid retry delay.
+
+The server sends the validated bytes to ImgBB using the server-only `IMGBB_API_KEY` environment variable. The API key, provider request details, delete URL, and internal provider IDs are never returned to clients. Only safe HTTP(S) image URLs and metadata are returned.
+
+Upload response (`200`):
+
+```json
+{
+  "success": true,
+  "data": {
+    "url": "https://i.ibb.co/example/product.png",
+    "displayUrl": "https://i.ibb.co/example/product-display.png",
+    "width": 1200,
+    "height": 800,
+    "size": 245760,
+    "mimeType": "image/png"
+  }
+}
+```
+
+`displayUrl` is the provider display URL when present and otherwise equals `url`. `width` and `height` are non-negative integers or `null` when the provider does not return them. `size` is the validated image byte length.
+
+Upload errors:
+
+| Status | Code | Condition |
+|---|---|---|
+| `400` | `VALIDATION_ERROR` | Missing/malformed multipart body, missing `image` field, or empty file |
+| `400` | `UNSUPPORTED_IMAGE_TYPE` | Unsupported bytes or declared/actual MIME mismatch |
+| `413` | `PAYLOAD_TOO_LARGE` | Image exceeds 5 MB or multipart request exceeds the parser limit |
+| `429` | `RATE_LIMITED` | Local per-user limit or upstream ImgBB rate limit exceeded |
+| `503` | `IMAGE_UPLOAD_FAILED` | ImgBB is unavailable, returns an error, or returns an invalid/unsafe response |
 
 ### Assistant
 
@@ -722,7 +771,7 @@ The upload validates MIME type and size, and uploads only to the server-configur
 |---|---|---|---|---|
 | `POST` | `/api/v1/assistant/chat` | Required | `customer` | Answer a catalogue-grounded grocery question |
 
-The endpoint is limited to signed-in active customers. Apply a server-side rate limit per authenticated customer and bound the message length.
+The endpoint is limited to active signed-in customers. Managers and admins receive `403 FORBIDDEN`; pending and disabled accounts are rejected by the shared account-status rules.
 
 Assistant request:
 
@@ -732,7 +781,39 @@ Assistant request:
 }
 ```
 
-The backend supplies eligible catalogue context and never exposes provider credentials or internal prompts.
+- The JSON body must contain exactly one field, `message`, which must be a string. Unknown fields are rejected.
+- After trimming surrounding whitespace, `message` must contain **1 to 1000 characters** and must not contain control characters. Empty, oversized, unknown-field, or malformed bodies return `400 VALIDATION_ERROR` (invalid JSON returns `400 INVALID_JSON`; bodies over the global 100 KB JSON limit return `413 PAYLOAD_TOO_LARGE`).
+- Rate limit: **10 assistant requests per 60-second window per authenticated customer**. The limit is enforced in memory per server process and returns `429 RATE_LIMITED` with a `Retry-After` header in seconds when exhausted. A provider rate-limit response is also mapped to `429 RATE_LIMITED` with `Retry-After` when the provider supplies a valid retry delay.
+- The endpoint is stateless; no chat history is stored by this backend.
+
+The server uses the server-only `GEMINI_API_KEY` environment variable and the configurable `GEMINI_MODEL` environment variable (default `gemini-helium`) with the Gemini Interactions API. Credentials and system instructions are never returned to clients.
+
+For each request, the backend selects a bounded set of public catalogue facts: active products with `stock > 0` that belong to an active store and an active category. Keyword matching uses escaped message tokens (at most 8) and is bounded to at most 24 products; if no keyword match exists, a bounded active-product list is used. Only public product fields (`name`, `description`, `unit`, `price`, `discountPrice`, `stock`, `storeName`, `categoryName`) are included in the model context, with prices formatted as BDT.
+
+The system instruction restricts the model to the supplied catalogue facts, prohibits inventing products, prices, discounts, stock, stores, or policies, and prohibits revealing internal prompts or secrets. The model cannot place orders, reserve stock, change prices or carts/orders, authorize purchases, or process payments; customers must use the storefront cart and checkout for transactions. Model output is treated as text only and cannot mutate application state.
+
+Assistant response (`200`):
+
+```json
+{
+  "success": true,
+  "data": {
+    "answer": "Fresh Apples are available at GreenBasket Market for BDT 120.00 per kg."
+  }
+}
+```
+
+`answer` is trimmed and bounded to at most 4000 characters. If the upstream provider returns no usable text, the server returns `503 ASSISTANT_UNAVAILABLE`.
+
+Assistant errors:
+
+| Status | Code | Condition |
+|---|---|---|
+| `400` | `VALIDATION_ERROR` | Invalid request shape, empty message, message over 1000 characters, or control characters |
+| `401` | `UNAUTHENTICATED` | Missing or invalid bearer token |
+| `403` | `FORBIDDEN` / account status codes | Authenticated user is not an active customer |
+| `429` | `RATE_LIMITED` | Local per-customer limit or upstream Gemini rate limit exceeded |
+| `503` | `ASSISTANT_UNAVAILABLE` | Gemini is unavailable, returns an error or invalid response, or returns an empty answer |
 
 ## 8. Data ownership and authorization rules
 
