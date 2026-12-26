@@ -1,3 +1,4 @@
+/// <reference path="../../types/express.d.ts" />
 import type { Request, RequestHandler, Response } from 'express';
 import { sendError, sendSuccess } from '../../utils/apiResponse.js';
 import {

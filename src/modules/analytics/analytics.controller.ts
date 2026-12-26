@@ -1,3 +1,4 @@
+/// <reference path="../../types/express.d.ts" />
 import type { RequestHandler } from 'express';
 import { sendError, sendSuccess } from '../../utils/apiResponse.js';
 import type { AnalyticsService } from './analytics.service.js';

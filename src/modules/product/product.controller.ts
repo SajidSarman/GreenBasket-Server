@@ -1,3 +1,4 @@
+/// <reference path="../../types/express.d.ts" />
 import type { RequestHandler, Response } from 'express';
 import mongoose from 'mongoose';
 import { sendError, sendSuccess } from '../../utils/apiResponse.js';

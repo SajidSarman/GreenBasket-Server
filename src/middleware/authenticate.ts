@@ -1,4 +1,5 @@
 import { createRemoteJWKSet, errors, jwtVerify } from 'jose';
+/// <reference path="../types/express.d.ts" />
 import type { RequestHandler } from 'express';
 import { User } from '../modules/user/user.model.js';
 import type {

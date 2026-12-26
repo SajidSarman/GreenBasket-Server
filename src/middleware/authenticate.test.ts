@@ -1,3 +1,4 @@
+/// <reference path="../types/express.d.ts" />
 import assert from 'node:assert/strict';
 import { after, before, test } from 'node:test';
 import type { Server } from 'node:http';

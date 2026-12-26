@@ -1,3 +1,4 @@
+/// <reference path="../types/express.d.ts" />
 import type { RequestHandler } from 'express';
 import { sendError } from '../utils/apiResponse.js';
 import type { RateLimiter } from '../utils/rateLimiter.js';
