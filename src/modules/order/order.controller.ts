@@ -12,6 +12,7 @@ import {
   StripeSessionUnavailableError,
 } from './order.service.js';
 import type { CreateOrderInput, OrderPageQuery, OrderService } from './order.service.js';
+import { DELIVERY_DETAIL_LIMITS } from './order.constants.js';
 import { ORDER_STATUSES } from './order.model.js';
 import type { OrderStatus } from './order.model.js';
 
@@ -62,18 +63,21 @@ function parseCreateOrderInput(body: unknown): CreateOrderInput | null {
   ]);
   if (Object.keys(details).some((key) => !allowedDetails.has(key))) return null;
 
-  const recipientName = parseBoundedString(details.recipientName, 100);
-  const phone = parseBoundedString(details.phone, 30);
-  const address = parseBoundedString(details.address, 300);
-  const city = parseBoundedString(details.city, 100);
-  const area = parseBoundedString(details.area, 100);
+  const recipientName = parseBoundedString(
+    details.recipientName,
+    DELIVERY_DETAIL_LIMITS.recipientName,
+  );
+  const phone = parseBoundedString(details.phone, DELIVERY_DETAIL_LIMITS.phone);
+  const address = parseBoundedString(details.address, DELIVERY_DETAIL_LIMITS.address);
+  const city = parseBoundedString(details.city, DELIVERY_DETAIL_LIMITS.city);
+  const area = parseBoundedString(details.area, DELIVERY_DETAIL_LIMITS.area);
   if (!recipientName || !phone || !address || !city || !area) return null;
 
   let notes: string | undefined;
   if (details.notes !== undefined) {
     if (
       typeof details.notes !== 'string' ||
-      details.notes.trim().length > 500 ||
+      details.notes.trim().length > DELIVERY_DETAIL_LIMITS.notes ||
       /[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f]/.test(details.notes)
     ) {
       return null;

@@ -80,6 +80,7 @@ export interface CustomerOverview {
     totalOrders: number;
     pendingOrders: number;
     deliveredOrders: number;
+    cancelledOrders: number;
     totalSpent: number;
     currency: 'BDT';
   };
@@ -334,6 +335,7 @@ export const analyticsRepository: AnalyticsRepository = {
       totalOrders,
       pendingOrders,
       deliveredOrders,
+      cancelledOrders,
       totalSpentRows,
       spendingChart,
       recentOrders,
@@ -341,6 +343,7 @@ export const analyticsRepository: AnalyticsRepository = {
       Order.countDocuments({ customerId: customerObjectId }).exec(),
       Order.countDocuments({ customerId: customerObjectId, status: 'pending' }).exec(),
       Order.countDocuments({ customerId: customerObjectId, status: 'delivered' }).exec(),
+      Order.countDocuments({ customerId: customerObjectId, status: 'cancelled' }).exec(),
       Order.aggregate<{ total: number }>([
         { $match: { customerId: customerObjectId, paymentStatus: 'paid' } },
         { $group: { _id: null, total: { $sum: '$totals.total' } } },
@@ -357,6 +360,7 @@ export const analyticsRepository: AnalyticsRepository = {
         totalOrders,
         pendingOrders,
         deliveredOrders,
+        cancelledOrders,
         totalSpent: sumRowTotal(totalSpentRows),
         currency: 'BDT',
       },

@@ -175,7 +175,7 @@ Public endpoints require no bearer token. Protected endpoints require a verified
 |---|---|---|---|---|
 | `POST` | `/api/v1/users/me` | Required valid identity JWT | Any identity not yet registered in GreenBasket | Create the backend User record once |
 | `GET` | `/api/v1/users/me` | Required valid identity JWT and registered backend User | Any registered role/status | Read the current backend profile |
-| `PATCH` | `/api/v1/users/me` | Required | Any active registered role | Update the current user's editable profile |
+| `PATCH` | `/api/v1/users/me` | Required | Any active registered role (`deliveryAddress` customer only) | Update the current user's editable profile |
 
 Onboarding request:
 
@@ -187,7 +187,7 @@ Onboarding request:
 
 `POST /api/v1/users/me` accepts exactly one request field: `requestedRole`, with value `customer` or `manager`. Admin cannot be requested. The backend takes `authSubject` from the verified JWT `sub` and profile identity fields from verified Better Auth user claims; it never accepts `authSubject`, `userId`, name, email, role, status, or `storeId` as trusted identity fields from the request body. A customer is created as `active`; a manager is created as `pending` with no assigned store.
 
-With the configured Better Auth JWT plugin defaults, map the signed `name`, `email`, and `image` claims to backend `name`, `email`, and `photoUrl` respectively. If the required identity claims are absent or invalid, return `IDENTITY_PROFILE_INCOMPLETE`. A newly created record returns `201`; an already registered subject returns its existing profile with `200`. Both responses contain only the public profile fields (`name`, `email`, `photoUrl`, `role`, and `status`), never `authSubject` or `storeId`.
+With the configured Better Auth JWT plugin defaults, map the signed `name`, `email`, and `image` claims to backend `name`, `email`, and `photoUrl` respectively. If the required identity claims are absent or invalid, return `IDENTITY_PROFILE_INCOMPLETE`. A newly created record returns `201`; an already registered subject returns its existing profile with `200`. Both responses contain only the public profile fields (`name`, `email`, `photoUrl`, `deliveryAddress`, `role`, and `status`), never `authSubject` or `storeId`.
 
 The onboarding request is only for a subject without a backend User record. If the subject already exists, return its existing record without changing its role, status, or store assignment, regardless of `requestedRole`. A conflicting email belonging to another subject returns `EMAIL_ALREADY_EXISTS`; do not silently link identities by email.
 
@@ -200,21 +200,43 @@ Email/password and Google OAuth both use the same flow: Better Auth first authen
   "name": "Customer Name",
   "email": "customer@example.invalid",
   "photoUrl": null,
+  "deliveryAddress": null,
   "role": "customer",
   "status": "active"
 }
 ```
 
-`PATCH /api/v1/users/me` accepts one or both fields:
+`deliveryAddress` is either `null` or a saved delivery-address object with exactly the fields `recipientName`, `phone`, `address`, `city`, and `area`:
+
+```json
+{
+  "recipientName": "Customer Name",
+  "phone": "+8801XXXXXXXXX",
+  "address": "Delivery address",
+  "city": "City",
+  "area": "Area"
+}
+```
+
+`PATCH /api/v1/users/me` accepts one or more of these fields:
 
 ```json
 {
   "name": "Updated Name",
-  "photoUrl": "https://images.example.invalid/profile.jpg"
+  "photoUrl": "https://images.example.invalid/profile.jpg",
+  "deliveryAddress": {
+    "recipientName": "Customer Name",
+    "phone": "+8801XXXXXXXXX",
+    "address": "Delivery address",
+    "city": "City",
+    "area": "Area"
+  }
 }
 ```
 
-Only `name` and `photoUrl` are editable here. Reject other fields, including `email`, `role`, `status`, `authSubject`, and `storeId`. A pending or disabled user receives `403`; role, status, and manager assignment changes use separate authorized admin workflows.
+Only `name`, `photoUrl`, and `deliveryAddress` are editable here. Reject other fields, including `email`, `role`, `status`, `authSubject`, and `storeId`. `name` and `photoUrl` retain their existing rules. A pending or disabled user receives `403`; role, status, and manager assignment changes use separate authorized admin workflows.
+
+`deliveryAddress` may be set only by an active `customer`; active managers and admins receive `403 FORBIDDEN` when including it in a PATCH request. To set it, provide all five fields with non-empty trimmed strings and no control characters, using the same limits as order delivery details: `recipientName` up to 100 characters, `phone` up to 30, `address` up to 300, `city` up to 100, and `area` up to 100. Unknown or missing delivery-address fields (including `notes`) are rejected with `400 VALIDATION_ERROR`. Send `"deliveryAddress": null` to clear the saved address; the PATCH response returns the updated public profile with `deliveryAddress` either the saved object or `null`.
 
 ## 6. Shared data conventions
 
@@ -622,6 +644,7 @@ Customer overview response:
     "totalOrders": 18,
     "pendingOrders": 2,
     "deliveredOrders": 15,
+    "cancelledOrders": 1,
     "totalSpent": 835000,
     "currency": "BDT"
   },
@@ -642,7 +665,7 @@ Customer overview response:
 }
 ```
 
-`totalSpent` and spending chart `amount` are integer minor units and include only paid orders. The spending chart covers the same last 30 calendar days in `Asia/Dhaka`, grouped by ISO date (`YYYY-MM-DD`) and ordered chronologically.
+`cancelledOrders` counts the customer's orders with status `cancelled`. `totalSpent` and spending chart `amount` are integer minor units and include only paid orders. The spending chart covers the same last 30 calendar days in `Asia/Dhaka`, grouped by ISO date (`YYYY-MM-DD`) and ordered chronologically.
 
 ### Manager dashboard
 

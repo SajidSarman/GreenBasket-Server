@@ -1,7 +1,9 @@
 import type { RequestHandler } from 'express';
+import { DELIVERY_DETAIL_LIMITS } from '../order/order.constants.js';
 import { User } from './user.model.js';
 import type {
   RegistrationRole,
+  UserDeliveryAddress,
   UserRole,
   UserStatus,
   VerifiedUserIdentity,
@@ -12,6 +14,7 @@ export interface UserProfile {
   name: string;
   email: string;
   photoUrl: string | null;
+  deliveryAddress: UserDeliveryAddress | null;
   role: UserRole;
   status: UserStatus;
 }
@@ -19,9 +22,11 @@ export interface UserProfile {
 export interface UserProfileUpdate {
   name?: string;
   photoUrl?: string | null;
+  deliveryAddress?: UserDeliveryAddress | null;
 }
 
-export interface UserOnboardingInput extends Omit<UserProfile, 'photoUrl'> {
+export interface UserOnboardingInput
+  extends Omit<UserProfile, 'photoUrl' | 'deliveryAddress'> {
   authSubject: string;
   photoUrl: string | null;
   role: RegistrationRole;
@@ -57,6 +62,7 @@ function toUserProfile(user: {
   name: string;
   email: string;
   photoUrl?: string | null;
+  deliveryAddress?: UserDeliveryAddress | null;
   role: UserRole;
   status: UserStatus;
 }): UserProfile {
@@ -64,6 +70,7 @@ function toUserProfile(user: {
     name: user.name,
     email: user.email,
     photoUrl: user.photoUrl ?? null,
+    deliveryAddress: user.deliveryAddress ?? null,
     role: user.role,
     status: user.status,
   };
@@ -98,7 +105,7 @@ async function findOnboardingProfileBySubject(
   subject: string,
 ): Promise<UserProfile | null> {
   const user = await User.findOne({ authSubject: subject })
-    .select('name email photoUrl role status')
+    .select('name email photoUrl deliveryAddress role status')
     .lean()
     .exec();
 
@@ -133,19 +140,11 @@ const userOnboardingRepository: UserOnboardingRepository = {
 const userProfileRepository: UserProfileRepository = {
   async findProfileById(id) {
     const user = await User.findById(id)
-      .select('name email photoUrl role status')
+      .select('name email photoUrl deliveryAddress role status')
       .lean()
       .exec();
 
-    return user
-      ? {
-          name: user.name,
-          email: user.email,
-          photoUrl: user.photoUrl ?? null,
-          role: user.role,
-          status: user.status,
-        }
-      : null;
+    return user ? toUserProfile(user) : null;
   },
   async updateActiveProfileById(id, updates) {
     const user = await User.findOneAndUpdate(
@@ -153,19 +152,11 @@ const userProfileRepository: UserProfileRepository = {
       { $set: updates },
       { returnDocument: 'after', runValidators: true },
     )
-      .select('name email photoUrl role status')
+      .select('name email photoUrl deliveryAddress role status')
       .lean()
       .exec();
 
-    return user
-      ? {
-          name: user.name,
-          email: user.email,
-          photoUrl: user.photoUrl ?? null,
-          role: user.role,
-          status: user.status,
-        }
-      : null;
+    return user ? toUserProfile(user) : null;
   },
 };
 
@@ -294,6 +285,55 @@ export function createPostCurrentUser(
   };
 }
 
+const deliveryAddressKeys = [
+  'recipientName',
+  'phone',
+  'address',
+  'city',
+  'area',
+] as const;
+
+function parseDeliveryAddress(
+  value: unknown,
+): UserDeliveryAddress | null | undefined {
+  if (value === null) {
+    return null;
+  }
+  if (!value || typeof value !== 'object' || Array.isArray(value)) {
+    return undefined;
+  }
+
+  const fields = value as Record<string, unknown>;
+  const keys = Object.keys(fields);
+  if (
+    keys.length !== deliveryAddressKeys.length ||
+    keys.some(
+      (key) =>
+        !deliveryAddressKeys.includes(
+          key as (typeof deliveryAddressKeys)[number],
+        ),
+    )
+  ) {
+    return undefined;
+  }
+
+  const deliveryAddress: Partial<UserDeliveryAddress> = {};
+  for (const key of deliveryAddressKeys) {
+    const raw = fields[key];
+    if (
+      typeof raw !== 'string' ||
+      raw.trim().length === 0 ||
+      raw.trim().length > DELIVERY_DETAIL_LIMITS[key] ||
+      /[\u0000-\u001f\u007f]/.test(raw)
+    ) {
+      return undefined;
+    }
+    deliveryAddress[key] = raw.trim();
+  }
+
+  return deliveryAddress as UserDeliveryAddress;
+}
+
 function parseProfileUpdate(body: unknown): UserProfileUpdate | null {
   if (!body || typeof body !== 'object' || Array.isArray(body)) {
     return null;
@@ -303,7 +343,10 @@ function parseProfileUpdate(body: unknown): UserProfileUpdate | null {
   const keys = Object.keys(fields);
   if (
     keys.length === 0 ||
-    keys.some((key) => key !== 'name' && key !== 'photoUrl')
+    keys.some(
+      (key) =>
+        key !== 'name' && key !== 'photoUrl' && key !== 'deliveryAddress',
+    )
   ) {
     return null;
   }
@@ -348,6 +391,14 @@ function parseProfileUpdate(body: unknown): UserProfileUpdate | null {
     }
   }
 
+  if ('deliveryAddress' in fields) {
+    const deliveryAddress = parseDeliveryAddress(fields.deliveryAddress);
+    if (deliveryAddress === undefined) {
+      return null;
+    }
+    updates.deliveryAddress = deliveryAddress;
+  }
+
   return updates;
 }
 
@@ -375,9 +426,25 @@ export function createPatchCurrentUser(
   repository: UserProfileRepository = userProfileRepository,
 ): RequestHandler {
   return async (req, res) => {
-    const userId = req.authUser?.id;
-    if (!userId) {
+    const user = req.authUser;
+    if (!user?.id) {
       sendError(res, 401, 'UNAUTHENTICATED', 'Authentication is required.');
+      return;
+    }
+
+    if (
+      typeof req.body === 'object' &&
+      req.body !== null &&
+      !Array.isArray(req.body) &&
+      'deliveryAddress' in req.body &&
+      user.role !== 'customer'
+    ) {
+      sendError(
+        res,
+        403,
+        'FORBIDDEN',
+        'Only active customers may update their delivery address.',
+      );
       return;
     }
 
@@ -387,12 +454,12 @@ export function createPatchCurrentUser(
         res,
         400,
         'VALIDATION_ERROR',
-        'Provide only a valid name and/or photoUrl.',
+        'Provide only valid name, photoUrl, and/or deliveryAddress fields.',
       );
       return;
     }
 
-    const profile = await repository.updateActiveProfileById(userId, updates);
+    const profile = await repository.updateActiveProfileById(user.id, updates);
     if (!profile) {
       sendError(
         res,

@@ -285,6 +285,7 @@ class FakeAnalyticsRepository implements AnalyticsRepository {
         totalOrders: orders.length,
         pendingOrders: orders.filter((order) => order.status === 'pending').length,
         deliveredOrders: orders.filter((order) => order.status === 'delivered').length,
+        cancelledOrders: orders.filter((order) => order.status === 'cancelled').length,
         totalSpent: this.paidRevenue(orders),
         currency: 'BDT',
       },
@@ -533,6 +534,7 @@ test('overview endpoints return zeroed summaries and empty charts for empty data
         totalOrders: 0,
         pendingOrders: 0,
         deliveredOrders: 0,
+        cancelledOrders: 0,
         totalSpent: 0,
         currency: 'BDT',
       },
@@ -635,6 +637,7 @@ test('manager and customer overviews isolate data by store and customer', async 
     totalOrders: 2,
     pendingOrders: 1,
     deliveredOrders: 1,
+    cancelledOrders: 0,
     totalSpent: 20000,
     currency: 'BDT',
   });
@@ -656,6 +659,7 @@ test('manager and customer overviews isolate data by store and customer', async 
     totalOrders: 2,
     pendingOrders: 0,
     deliveredOrders: 1,
+    cancelledOrders: 1,
     totalSpent: 30000,
     currency: 'BDT',
   });

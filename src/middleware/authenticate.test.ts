@@ -71,6 +71,7 @@ before(async () => {
       name: 'Customer Name',
       email: 'customer@example.invalid',
       photoUrl: null,
+      deliveryAddress: null,
       role: 'customer',
       status: 'active',
     }],
@@ -78,6 +79,7 @@ before(async () => {
       name: 'Pending Manager',
       email: 'pending@example.invalid',
       photoUrl: null,
+      deliveryAddress: null,
       role: 'manager',
       status: 'pending',
     }],
@@ -85,6 +87,7 @@ before(async () => {
       name: 'Disabled Customer',
       email: 'disabled@example.invalid',
       photoUrl: null,
+      deliveryAddress: null,
       role: 'customer',
       status: 'disabled',
     }],
@@ -126,6 +129,7 @@ before(async () => {
         name: 'Customer Name',
         email: 'customer@example.invalid',
         photoUrl: null,
+        deliveryAddress: null,
         role: 'customer',
         status: 'active',
       },
@@ -136,6 +140,7 @@ before(async () => {
         name: 'Pending Manager',
         email: 'pending@example.invalid',
         photoUrl: null,
+        deliveryAddress: null,
         role: 'manager',
         status: 'pending',
       },
@@ -150,6 +155,7 @@ before(async () => {
         name: input.name,
         email: input.email,
         photoUrl: input.photoUrl,
+        deliveryAddress: null,
         role: input.role,
         status: input.status,
       };
@@ -402,6 +408,7 @@ test('POST /api/v1/users/me creates active customers and pending managers from v
       name: registration.identityClaims.name,
       email: registration.identityClaims.email,
       photoUrl: registration.identityClaims.image,
+      deliveryAddress: null,
       role: registration.role,
       status: registration.expectedStatus,
     });
@@ -417,6 +424,7 @@ test('POST /api/v1/users/me does not change an existing user role or status', as
         name: 'Customer Name',
         email: 'customer@example.invalid',
         photoUrl: null,
+        deliveryAddress: null,
         role: 'customer',
         status: 'active',
       },
@@ -428,6 +436,7 @@ test('POST /api/v1/users/me does not change an existing user role or status', as
         name: 'Pending Manager',
         email: 'pending@example.invalid',
         photoUrl: null,
+        deliveryAddress: null,
         role: 'manager',
         status: 'pending',
       },
@@ -528,6 +537,7 @@ test('POST /api/v1/users/me rejects identity fields from the request and uses ve
     name: 'Verified Token Name',
     email: 'verified-token@example.invalid',
     photoUrl: 'https://images.example.invalid/verified-token.jpg',
+    deliveryAddress: null,
     role: 'customer',
     status: 'active',
   });
@@ -537,6 +547,7 @@ test('POST /api/v1/users/me rejects identity fields from the request and uses ve
     name: 'Verified Token Name',
     email: 'verified-token@example.invalid',
     photoUrl: 'https://images.example.invalid/verified-token.jpg',
+    deliveryAddress: null,
     role: 'customer',
     status: 'active',
   });
@@ -560,7 +571,7 @@ test('user profile routes require a verified bearer identity', async () => {
   assert.equal(patchResponse.status, 401);
 });
 
-test('PATCH /api/v1/users/me updates only name and photoUrl for active users', async () => {
+test('PATCH /api/v1/users/me updates only allowed profile fields for active users', async () => {
   const token = await createToken();
   const response = await fetch(`${baseUrl}/api/v1/users/me`, {
     method: 'PATCH',
@@ -579,6 +590,7 @@ test('PATCH /api/v1/users/me updates only name and photoUrl for active users', a
     name: 'Updated Customer',
     email: 'customer@example.invalid',
     photoUrl: 'https://images.example.invalid/profile.jpg',
+    deliveryAddress: null,
     role: 'customer',
     status: 'active',
   });
@@ -597,6 +609,7 @@ test('PATCH /api/v1/users/me updates only name and photoUrl for active users', a
     name: 'Name Only Update',
     email: 'customer@example.invalid',
     photoUrl: 'https://images.example.invalid/profile.jpg',
+    deliveryAddress: null,
     role: 'customer',
     status: 'active',
   });
@@ -614,6 +627,153 @@ test('PATCH /api/v1/users/me updates only name and photoUrl for active users', a
   assert.equal((await rejectedResponse.json()).error.code, 'VALIDATION_ERROR');
   assert.equal(profiles.get('backend-user-1')?.role, 'customer');
   assert.equal(profiles.get('backend-user-1')?.name, 'Name Only Update');
+});
+
+test('PATCH /api/v1/users/me lets an active customer set and clear deliveryAddress', async () => {
+  const token = await createToken();
+  const expectedAddress = {
+    recipientName: 'Receiver Name',
+    phone: '+880123456789',
+    address: '12 Grocery Road',
+    city: 'Dhaka',
+    area: 'Dhanmondi',
+  };
+  const setResponse = await fetch(`${baseUrl}/api/v1/users/me`, {
+    method: 'PATCH',
+    headers: {
+      authorization: `Bearer ${token}`,
+      'content-type': 'application/json',
+    },
+    body: JSON.stringify({
+      deliveryAddress: {
+        recipientName: '  Receiver Name  ',
+        phone: '  +880123456789  ',
+        address: '  12 Grocery Road  ',
+        city: '  Dhaka  ',
+        area: '  Dhanmondi  ',
+      },
+    }),
+  });
+
+  assert.equal(setResponse.status, 200);
+  assert.deepEqual((await setResponse.json()).data.deliveryAddress, expectedAddress);
+
+  const getResponse = await fetch(`${baseUrl}/api/v1/users/me`, {
+    headers: { authorization: `Bearer ${token}` },
+  });
+  assert.equal(getResponse.status, 200);
+  assert.deepEqual((await getResponse.json()).data.deliveryAddress, expectedAddress);
+
+  const clearResponse = await fetch(`${baseUrl}/api/v1/users/me`, {
+    method: 'PATCH',
+    headers: {
+      authorization: `Bearer ${token}`,
+      'content-type': 'application/json',
+    },
+    body: JSON.stringify({ deliveryAddress: null }),
+  });
+  assert.equal(clearResponse.status, 200);
+  assert.equal((await clearResponse.json()).data.deliveryAddress, null);
+
+  const getAfterClear = await fetch(`${baseUrl}/api/v1/users/me`, {
+    headers: { authorization: `Bearer ${token}` },
+  });
+  assert.equal((await getAfterClear.json()).data.deliveryAddress, null);
+});
+
+test('PATCH /api/v1/users/me enforces deliveryAddress limits and customer-only access', async () => {
+  const token = await createToken();
+  const maxAddress = {
+    recipientName: 'R'.repeat(100),
+    phone: '1'.repeat(30),
+    address: 'A'.repeat(300),
+    city: 'C'.repeat(100),
+    area: 'A'.repeat(100),
+  };
+
+  const maxResponse = await fetch(`${baseUrl}/api/v1/users/me`, {
+    method: 'PATCH',
+    headers: {
+      authorization: `Bearer ${token}`,
+      'content-type': 'application/json',
+    },
+    body: JSON.stringify({ deliveryAddress: maxAddress }),
+  });
+  assert.equal(maxResponse.status, 200);
+  assert.deepEqual((await maxResponse.json()).data.deliveryAddress, maxAddress);
+
+  const tooLong = [
+    ['recipientName', 'R'.repeat(101)],
+    ['phone', '1'.repeat(31)],
+    ['address', 'A'.repeat(301)],
+    ['city', 'C'.repeat(101)],
+    ['area', 'A'.repeat(101)],
+  ] as const;
+  for (const [field, value] of tooLong) {
+    const response = await fetch(`${baseUrl}/api/v1/users/me`, {
+      method: 'PATCH',
+      headers: {
+        authorization: `Bearer ${token}`,
+        'content-type': 'application/json',
+      },
+      body: JSON.stringify({
+        deliveryAddress: { ...maxAddress, [field]: value },
+      }),
+    });
+    assert.equal(response.status, 400);
+    assert.equal((await response.json()).error.code, 'VALIDATION_ERROR');
+  }
+
+  const missingArea = {
+    recipientName: 'Receiver',
+    phone: '1234567890',
+    address: '12 Grocery Road',
+    city: 'Dhaka',
+  };
+  const invalidAddresses = [
+    missingArea,
+    { ...maxAddress, notes: 'Call on arrival' },
+    { ...maxAddress, city: 'Dhaka\u0000' },
+  ];
+  for (const deliveryAddress of invalidAddresses) {
+    const response = await fetch(`${baseUrl}/api/v1/users/me`, {
+      method: 'PATCH',
+      headers: {
+        authorization: `Bearer ${token}`,
+        'content-type': 'application/json',
+      },
+      body: JSON.stringify({ deliveryAddress }),
+    });
+    assert.equal(response.status, 400);
+    assert.equal((await response.json()).error.code, 'VALIDATION_ERROR');
+  }
+
+  for (const subject of ['identity-manager', 'identity-admin']) {
+    const nonCustomerToken = await createToken({ subject });
+    for (const deliveryAddress of [maxAddress, null]) {
+      const response = await fetch(`${baseUrl}/api/v1/users/me`, {
+        method: 'PATCH',
+        headers: {
+          authorization: `Bearer ${nonCustomerToken}`,
+          'content-type': 'application/json',
+        },
+        body: JSON.stringify({ deliveryAddress }),
+      });
+      assert.equal(response.status, 403);
+      assert.equal((await response.json()).error.code, 'FORBIDDEN');
+    }
+  }
+
+  const clearResponse = await fetch(`${baseUrl}/api/v1/users/me`, {
+    method: 'PATCH',
+    headers: {
+      authorization: `Bearer ${token}`,
+      'content-type': 'application/json',
+    },
+    body: JSON.stringify({ deliveryAddress: null }),
+  });
+  assert.equal(clearResponse.status, 200);
+  assert.equal((await clearResponse.json()).data.deliveryAddress, null);
 });
 
 test('PATCH /api/v1/users/me rejects pending and disabled users', async () => {

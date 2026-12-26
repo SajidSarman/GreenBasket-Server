@@ -1,4 +1,5 @@
 import mongoose, { Schema } from 'mongoose';
+import { DELIVERY_DETAIL_LIMITS } from './order.constants.js';
 
 export const ORDER_STATUSES = [
   'pending',
@@ -60,12 +61,41 @@ export interface OrderRecord {
 
 const deliveryDetailsSchema = new Schema<OrderDeliveryDetails>(
   {
-    recipientName: { type: String, required: true, trim: true, maxlength: 100 },
-    phone: { type: String, required: true, trim: true, maxlength: 30 },
-    address: { type: String, required: true, trim: true, maxlength: 300 },
-    city: { type: String, required: true, trim: true, maxlength: 100 },
-    area: { type: String, required: true, trim: true, maxlength: 100 },
-    notes: { type: String, trim: true, maxlength: 500 },
+    recipientName: {
+      type: String,
+      required: true,
+      trim: true,
+      maxlength: DELIVERY_DETAIL_LIMITS.recipientName,
+    },
+    phone: {
+      type: String,
+      required: true,
+      trim: true,
+      maxlength: DELIVERY_DETAIL_LIMITS.phone,
+    },
+    address: {
+      type: String,
+      required: true,
+      trim: true,
+      maxlength: DELIVERY_DETAIL_LIMITS.address,
+    },
+    city: {
+      type: String,
+      required: true,
+      trim: true,
+      maxlength: DELIVERY_DETAIL_LIMITS.city,
+    },
+    area: {
+      type: String,
+      required: true,
+      trim: true,
+      maxlength: DELIVERY_DETAIL_LIMITS.area,
+    },
+    notes: {
+      type: String,
+      trim: true,
+      maxlength: DELIVERY_DETAIL_LIMITS.notes,
+    },
   },
   { _id: false },
 );

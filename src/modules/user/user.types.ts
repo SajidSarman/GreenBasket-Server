@@ -12,6 +12,14 @@ export interface VerifiedUserIdentity {
   image: unknown;
 }
 
+export interface UserDeliveryAddress {
+  recipientName: string;
+  phone: string;
+  address: string;
+  city: string;
+  area: string;
+}
+
 export interface AuthenticatedUser {
   id: string;
   email: string;
