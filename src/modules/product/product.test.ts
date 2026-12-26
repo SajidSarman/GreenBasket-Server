@@ -430,6 +430,34 @@ test('manager product listing and updates are scoped to the authenticated assign
   assert.equal((await ownStoreUpdate.json()).data.stock, 20);
 });
 
+test('manager product update accepts discountPrice null to remove a discount', async () => {
+  resetProducts();
+  const managerToken = await createToken('identity-manager-one');
+  assert.equal(products[0].discountPrice, 2000);
+
+  const clearDiscount = await fetch(
+    `${baseUrl}/api/v1/manager/products/${ownProductId}`,
+    {
+      method: 'PATCH',
+      headers: {
+        authorization: `Bearer ${managerToken}`,
+        'content-type': 'application/json',
+      },
+      body: JSON.stringify({ discountPrice: null }),
+    },
+  );
+  assert.equal(clearDiscount.status, 200);
+  assert.equal((await clearDiscount.json()).data.discountPrice, null);
+  assert.equal(
+    products.find((product) => product._id === ownProductId)?.discountPrice,
+    null,
+  );
+
+  const publicResponse = await fetch(`${baseUrl}/api/v1/products/${ownProductId}`);
+  assert.equal(publicResponse.status, 200);
+  assert.equal((await publicResponse.json()).data.discountPrice, null);
+});
+
 test('manager creation ignores no ownership fields, validates category, and uses assigned store', async () => {
   resetProducts();
   const managerToken = await createToken('identity-manager-one');

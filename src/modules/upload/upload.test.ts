@@ -396,8 +396,9 @@ test('upload route rejects unauthenticated users, customers, and non-image bytes
   assert.equal(provider.calls.length, 0);
 });
 
-test('upload route enforces the 5 MB limit and maps provider failures safely', async () => {
+test('upload route enforces the 4 MB limit and maps provider failures safely', async () => {
   provider.reset();
+  assert.equal(MAX_IMAGE_SIZE_BYTES, 4 * 1024 * 1024);
 
   const oversized = Buffer.alloc(MAX_IMAGE_SIZE_BYTES + 1);
   pngBytes.copy(oversized);
@@ -406,7 +407,9 @@ test('upload route enforces the 5 MB limit and maps provider failures safely', a
     body: imageForm(oversized, 'image/png'),
   });
   assert.equal(tooLarge.status, 413);
-  assert.equal((await tooLarge.json()).error.code, 'PAYLOAD_TOO_LARGE');
+  const tooLargeBody = await tooLarge.json();
+  assert.equal(tooLargeBody.error.code, 'PAYLOAD_TOO_LARGE');
+  assert.match(tooLargeBody.error.message, /4 MB/);
   assert.equal(provider.calls.length, 0);
 
   provider.nextError = new ImageProviderError();

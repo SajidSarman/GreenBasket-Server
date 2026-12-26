@@ -517,7 +517,7 @@ Create/update allowed fields are an explicit allowlist:
 - `stock`
 - `isActive`
 
-Creation requires `categoryId`, `name`, `slug`, `description`, `imageUrl`, `unit`, `price`, and `stock`. `discountPrice` and `isActive` are optional; new products default to active. Updates accept any non-empty subset of the allowlisted fields. The category must exist and be active on creation or when changed. The server ignores or rejects `storeId`, ownership fields, and all client-authoritative role/status fields; it derives `storeId` from the authenticated manager's database-assigned store.
+Creation requires `categoryId`, `name`, `slug`, `description`, `imageUrl`, `unit`, `price`, and `stock`. `discountPrice` and `isActive` are optional; new products default to active. On update, send `"discountPrice": null` to remove an existing discount; the response returns `discountPrice: null` and the customer price reverts to `price`. Updates accept any non-empty subset of the allowlisted fields. The category must exist and be active on creation or when changed. The server ignores or rejects `storeId`, ownership fields, and all client-authoritative role/status fields; it derives `storeId` from the authenticated manager's database-assigned store.
 
 Every manager product query is scoped to the authenticated manager's assigned store.
 
@@ -783,7 +783,7 @@ Content-Type: image/png
 ```
 
 - Allowed detected image types are JPEG (`image/jpeg`), PNG (`image/png`), WebP (`image/webp`), and GIF (`image/gif`). The server detects the type from the file bytes. If a part `Content-Type` is supplied, it must match the detected type; an `image/jpg` alias is normalized to `image/jpeg`.
-- Maximum image size is **5 MB** (`5 * 1024 * 1024` bytes). The multipart body parser allows up to 5 MB plus 64 KB of multipart overhead; larger request bodies return `413 PAYLOAD_TOO_LARGE`.
+- Maximum image size is **4 MB** (`4 * 1024 * 1024` bytes). The multipart body parser allows up to 4 MB plus 64 KB of multipart overhead; larger request bodies return `413 PAYLOAD_TOO_LARGE`.
 - Arbitrary remote image URLs, JSON bodies, additional form fields or additional file parts are rejected. Empty files and malformed multipart bodies return `400 VALIDATION_ERROR`.
 - Rate limit: **20 upload requests per 60-second window per authenticated user**. The limit is enforced in memory per server process and returns `429 RATE_LIMITED` with a `Retry-After` header in seconds when exhausted. A provider rate-limit response is also mapped to `429 RATE_LIMITED` with `Retry-After` when the provider supplies a valid retry delay.
 
@@ -813,7 +813,7 @@ Upload errors:
 |---|---|---|
 | `400` | `VALIDATION_ERROR` | Missing/malformed multipart body, missing `image` field, or empty file |
 | `400` | `UNSUPPORTED_IMAGE_TYPE` | Unsupported bytes or declared/actual MIME mismatch |
-| `413` | `PAYLOAD_TOO_LARGE` | Image exceeds 5 MB or multipart request exceeds the parser limit |
+| `413` | `PAYLOAD_TOO_LARGE` | Image exceeds 4 MB or multipart request exceeds the parser limit |
 | `429` | `RATE_LIMITED` | Local per-user limit or upstream ImgBB rate limit exceeded |
 | `503` | `IMAGE_UPLOAD_FAILED` | ImgBB is unavailable, returns an error, or returns an invalid/unsafe response |
 

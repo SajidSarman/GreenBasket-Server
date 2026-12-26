@@ -4,7 +4,7 @@ import {
 } from './imgbb.client.js';
 import type { ImageUploadProvider } from './imgbb.client.js';
 
-export const MAX_IMAGE_SIZE_BYTES = 5 * 1024 * 1024;
+export const MAX_IMAGE_SIZE_BYTES = 4 * 1024 * 1024;
 export const MAX_IMAGE_MULTIPART_BYTES = MAX_IMAGE_SIZE_BYTES + 64 * 1024;
 
 export const ALLOWED_IMAGE_MIME_TYPES = [
@@ -47,7 +47,7 @@ export class UnsupportedImageTypeError extends Error {
 }
 
 export class ImageTooLargeError extends Error {
-  constructor(message = 'The image exceeds the 5 MB upload limit.') {
+  constructor(message = 'The image exceeds the 4 MB upload limit.') {
     super(message);
     this.name = 'ImageTooLargeError';
   }
