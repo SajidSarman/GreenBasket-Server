@@ -294,7 +294,24 @@ Expected `data`:
 
 Query parameters for public and admin category lists: `page`, `limit`, `q`, and `sort`. `page` starts at 1; `limit` is bounded to 1–100; `q` searches category name, slug, and description; supported sorts are `createdAt:desc`, `name:asc`, and `name:desc`. The public list and detail routes return active categories only. Admin lists include inactive categories.
 
-Admin create/update fields are `name`, `slug`, `description`, and `imageUrl`. Create requires `name` and `slug` and defaults the category to active. Names and slugs are at most 100 characters; slugs use lowercase letters, digits, and single hyphens. Descriptions are at most 500 characters and image URLs must use HTTP or HTTPS. Reject fields outside this allowlist; `isActive` changes only through the deactivate endpoint. Deactivation is a soft state change; it does not delete categories, products, or historical order snapshots. Products in inactive categories are hidden from public product results and cart results, cannot be added or updated in carts, and cannot be ordered. Cart totals exclude hidden products. Category slugs are unique.
+Admin create/update fields are `name`, `slug`, `description`, and `imageUrl`. Create requires `name` and `slug` and defaults the category to active. Names and slugs are at most 100 characters; slugs use lowercase letters, digits, and single hyphens. Descriptions are at most 500 characters and image URLs must use HTTP or HTTPS. `description` and `imageUrl` accept `null` to clear them, and empty or whitespace-only strings for those fields are also stored and returned as `null`; `name` and `slug` cannot be `null`. Reject fields outside this allowlist; `isActive` changes only through the deactivate endpoint. Deactivation is a soft state change; it does not delete categories, products, or historical order snapshots. Products in inactive categories are hidden from public product results and cart results, cannot be added or updated in carts, and cannot be ordered. Cart totals exclude hidden products. Category slugs are unique.
+
+Category response fields (single-category endpoints return this DTO directly in `data`):
+
+```json
+{
+  "_id": "507f1f77bcf86cd799439013",
+  "name": "Fresh Produce",
+  "slug": "fresh-produce",
+  "description": null,
+  "imageUrl": null,
+  "isActive": true,
+  "createdAt": "2026-12-22T00:00:00.000Z",
+  "updatedAt": "2026-12-22T00:00:00.000Z"
+}
+```
+
+Both public and admin category list endpoints return `data` as `{ "items": [CategoryDto], "page", "limit", "total", "totalPages" }` rather than using `meta`. In particular, `GET /api/v1/admin/categories` returns `items`, `page`, `limit`, `total`, and `totalPages` inside `data` and returns no top-level `meta`.
 
 ### Public products
 
@@ -352,9 +369,26 @@ Product `price`, `discountPrice`, and price filters are integer minor units. `pr
 | `GET` | `/api/v1/stores` | Public | - | List active stores for public discovery |
 | `GET` | `/api/v1/stores/:id` | Public | - | Get one active store |
 
-Public store reads return active stores and omit manager assignment details. Admin list reads include active and inactive stores.
+Public store reads return active stores and omit manager assignment details. Admin list reads include active and inactive stores. Admin store responses use these fields:
 
-Admin store creation accepts `name`, `slug`, `managerId`, and optional string fields `description`, `address`, `contact`, and `status` (`active` or `inactive`; defaults to `active`). Store updates accept the same fields, all optional; `managerId` changes the assigned manager. Names and slugs are at most 100 characters; descriptions 500, addresses 300, and contacts 100. Reject unknown fields. Store slugs and manager assignments are unique.
+```json
+{
+  "_id": "507f1f77bcf86cd799439012",
+  "name": "GreenBasket Market",
+  "slug": "greenbasket-market",
+  "description": null,
+  "address": null,
+  "contact": null,
+  "status": "active",
+  "managerId": "507f1f77bcf86cd799439014",
+  "createdAt": "2026-12-22T00:00:00.000Z",
+  "updatedAt": "2026-12-22T00:00:00.000Z"
+}
+```
+
+`GET /api/v1/admin/stores` returns a plain array of these store DTOs directly in `data` (`data: [...]`) with no pagination wrapper and no `meta`. `POST /api/v1/admin/stores` and `PATCH /api/v1/admin/stores/:id` return one store DTO directly in `data`. Public store reads use the same fields except `managerId` is omitted.
+
+Admin store creation accepts `name`, `slug`, `managerId`, and optional string fields `description`, `address`, `contact`, and `status` (`active` or `inactive`; defaults to `active`). Store updates accept the same fields, all optional; `managerId` changes the assigned manager. `description`, `address`, and `contact` accept `null` to clear them, and empty or whitespace-only strings for those fields are also stored and returned as `null`; `name`, `slug`, `status`, and `managerId` cannot be `null` (`managerId` must be a valid MongoDB ObjectId). Names and slugs are at most 100 characters; descriptions 500, addresses 300, and contacts 100. Reject unknown fields. Store slugs and manager assignments are unique.
 
 Only an active backend user with role `manager` and no existing `storeId` is eligible for assignment. The manager ID must be a MongoDB ObjectId. Creating a store and assigning the manager, or reassigning an existing store, updates the Store and User assignment atomically in a MongoDB transaction. Reassignment removes the prior manager's `storeId`. A manager cannot assign themselves; only admins can create or update these assignments.
 
@@ -575,7 +609,11 @@ Admin manager endpoints return manager DTOs with these fields:
 - `PATCH /api/v1/admin/managers/:id/activate` requires a valid MongoDB ObjectId and no non-empty request body (`400 VALIDATION_ERROR` otherwise). Only a manager with `role: "manager"` and `status: "pending"` can be activated. Activation sets `status` to `"active"`, does not assign a store, and returns the updated manager DTO. A missing or non-manager user returns `404 NOT_FOUND`; a manager that is not pending returns `409 RESOURCE_CONFLICT`.
 - `PATCH /api/v1/admin/managers/:id/disable` uses the same ID/body validation. It applies to any manager whose `status` is not `"disabled"`, sets `status` to `"disabled"`, does not clear the manager's `storeId` or the store's `managerId`, and returns the updated manager DTO. A missing or non-manager user returns `404 NOT_FOUND`; a manager that is already disabled returns `409 RESOURCE_CONFLICT`.
 
-Admin category list query parameters: `page`, `limit`, `q`, and `sort`. Create/update body allowlists are `name`, `slug`, `description`, and `imageUrl`; category `isActive` is changed through the deactivate endpoint rather than arbitrary updates.
+Admin category list query parameters: `page`, `limit`, `q`, and `sort`. Create/update body allowlists are `name`, `slug`, `description`, and `imageUrl`; category `isActive` is changed through the deactivate endpoint rather than arbitrary updates. `description` and `imageUrl` accept `null` to clear them (empty or whitespace-only strings are also stored and returned as `null`); `name` and `slug` cannot be `null`.
+
+Admin category response fields are `_id`, `name`, `slug`, `description`, `imageUrl`, `isActive`, `createdAt`, and `updatedAt`. `GET /api/v1/admin/categories` returns `{ items, page, limit, total, totalPages }` inside `data`, not in `meta`; single-category admin endpoints return one category DTO directly in `data`.
+
+Admin store response fields are `_id`, `name`, `slug`, `description`, `address`, `contact`, `status`, `managerId`, `createdAt`, and `updatedAt`. `description`, `address`, and `contact` accept `null` on create/update to clear them. `GET /api/v1/admin/stores` returns a plain array of store DTOs directly in `data`, not a pagination object and with no `meta`.
 
 Admin overview response:
 
