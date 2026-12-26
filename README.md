@@ -109,6 +109,8 @@ No additional packages are required.
 
 ## Build and deployment
 
+### Local or long-running host
+
 ```bash
 npm run build
 npm start
@@ -116,9 +118,21 @@ npm start
 
 The compiled entrypoint is `dist/server.js`. At startup the server validates configuration, connects to MongoDB, then listens on `PORT`; it closes the HTTP server and disconnects the database on `SIGINT`/`SIGTERM`.
 
-Vercel/serverless notes:
+### Vercel
 
-- `createApp` in `src/app.ts` is exported separately from `src/server.ts` for reuse by adapters and tests.
-- `src/config/db.ts` reuses an already-connected Mongoose connection and shares an in-flight connection attempt across concurrent calls during cold starts.
-- The Stripe webhook raw-body route is registered before the global JSON parser.
-- This repository does not include a platform-specific `api/` function or `vercel.json`, because no Vercel project/runtime adapter is configured. To deploy on Vercel, add a Node serverless entrypoint that calls `connectDatabase`, creates the app once per instance, and invokes it with the platform request/response; otherwise run `npm start` on a long-running host.
+This repository follows Vercel's zero-configuration Express deployment model (`https://vercel.com/docs/frameworks/backend/express`):
+
+- `package.json` uses `"type": "module"` and includes `express` in `dependencies`.
+- `src/app.ts` imports Express and has a default export, so Vercel detects it as the Express entrypoint. No `vercel.json`, `/api` folder, rewrites, or custom build/output settings are required. The regular `npm run build` step still produces `dist/`, including `dist/app.js` with the same default export.
+- The default export lazily creates the configured production app once per function instance and registers a database-readiness middleware before routes. Every request (including `/health` and the Stripe webhook) awaits `connectDatabase(config.mongoUri)` before being handled.
+- `src/config/db.ts` reuses an active Mongoose connection and shares an in-flight connection attempt across concurrent cold-start requests, which works with Vercel Fluid compute instances.
+- `src/server.ts` remains the local/long-running entrypoint. It still calls `app.listen` and handles graceful shutdown; Vercel uses the `src/app.ts` default export instead.
+- The Stripe webhook route keeps `express.raw(...)` registered before the global JSON parser. Vercel forwards the raw request stream, so signature verification still receives the exact raw body bytes.
+- Add all required environment variables from the table above in the Vercel project settings for Production and Preview (and Development if you use `vercel dev`). Use `NODE_ENV=production`, an HTTPS `BETTER_AUTH_URL`, and test-mode Stripe keys. `PORT` is only used by the local/long-running server and is ignored by Vercel.
+- Deploy by importing the repository in Vercel or running `vercel deploy` / `vercel deploy --prod`. After deploying, verify `GET https://<your-deployment>/health` and configure the Stripe webhook endpoint as `https://<your-deployment>/api/v1/webhooks/stripe`.
+
+Notes for serverless hosts:
+
+- Rate limits are stored in memory per function instance, so limits are not shared across separate Vercel instances. Use a shared store if you need a global limit.
+- The health response reports `database: "connected"` after the startup/readiness connection; it does not run a separate MongoDB ping for each request.
+- MongoDB must be a replica set (Atlas) because orders, cancellations, and webhook state changes use transactions.

@@ -30,7 +30,14 @@ import { createAssistantRouter } from './modules/assistant/assistant.route.js';
 import { createGeminiClient } from './modules/assistant/gemini.client.js';
 import { createAssistantService } from './modules/assistant/assistant.service.js';
 import type { AssistantService } from './modules/assistant/assistant.service.js';
-import { DEFAULT_GEMINI_MODEL } from './config/env.js';
+import { connectDatabase } from './config/db.js';
+import {
+  DEFAULT_GEMINI_MODEL,
+  getAssistantConfig,
+  getEnvironmentConfig,
+  getStripeConfig,
+  getUploadConfig,
+} from './config/env.js';
 import type { RateLimiter } from './utils/rateLimiter.js';
 import { sendSuccess } from './utils/apiResponse.js';
 
@@ -58,6 +65,7 @@ export interface AppOptions extends UserRouterOptions {
   paymentRateLimiter?: RateLimiter;
   stripe?: StripeAppConfig;
   corsOrigins?: string[];
+  ensureDatabase?: () => Promise<void>;
   analyticsRepository?: AnalyticsRouterOptions['repository'];
   adminRepository?: AdminRouterOptions['repository'];
   uploadService?: ImageUploadService;
@@ -100,6 +108,15 @@ export function createApp(options?: AppOptions): express.Express {
     methods: ['GET', 'POST', 'PATCH', 'DELETE', 'OPTIONS'],
     allowedHeaders: ['Authorization', 'Content-Type', 'Stripe-Signature'],
   }));
+  if (options?.ensureDatabase) {
+    const ensureDatabase = options.ensureDatabase;
+    app.use((_req, _res, next) => {
+      void ensureDatabase().then(
+        () => next(),
+        (error: unknown) => next(error),
+      );
+    });
+  }
   if (paymentService) {
     app.post(
       '/api/v1/webhooks/stripe',
@@ -218,3 +235,58 @@ export function createApp(options?: AppOptions): express.Express {
 }
 
 export const app = createApp();
+
+let runtimeAppPromise: Promise<express.Express> | undefined;
+
+function getRuntimeApp(): Promise<express.Express> {
+  if (!runtimeAppPromise) {
+    runtimeAppPromise = Promise.resolve()
+      .then(() => {
+        const config = getEnvironmentConfig();
+        const stripe = getStripeConfig();
+        const upload = getUploadConfig();
+        const assistant = getAssistantConfig();
+
+        return createApp({
+          authBaseUrl: config.betterAuthBaseUrl,
+          stripe,
+          imgbb: { apiKey: upload.imgbbApiKey },
+          gemini: {
+            apiKey: assistant.geminiApiKey,
+            model: assistant.geminiModel,
+          },
+          ensureDatabase: () => connectDatabase(config.mongoUri),
+        });
+      })
+      .catch((error: unknown) => {
+        runtimeAppPromise = undefined;
+        throw error;
+      });
+  }
+
+  return runtimeAppPromise;
+}
+
+const serverlessApp = express();
+serverlessApp.use((req, res, next) => {
+  void getRuntimeApp().then(
+    (runtimeApp) => {
+      runtimeApp(req, res, next);
+    },
+    (error: unknown) => {
+      if (
+        error instanceof Error &&
+        (error.message.startsWith('Missing required environment variable') ||
+          error.message.startsWith('Invalid environment variable'))
+      ) {
+        console.error(error.message);
+      } else {
+        console.error('Server initialization failed');
+      }
+      next(new Error('Server initialization failed'));
+    },
+  );
+});
+serverlessApp.use(errorHandler);
+
+export default serverlessApp;
