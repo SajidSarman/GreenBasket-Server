@@ -670,3 +670,24 @@ test('manager and customer overviews isolate data by store and customer', async 
   );
   assert.equal(repository.lastCustomerId, customerTwoId);
 });
+
+test('dashboard overviews ignore client-supplied store and customer identifiers', async () => {
+  repository.reset();
+  repository.seed();
+
+  const managerResponse = await request(
+    `/api/v1/manager/overview?storeId=${storeTwoId}`,
+    'identity-manager-one',
+  );
+  assert.equal(managerResponse.status, 200);
+  assert.equal(repository.lastManagerStoreId, storeOneId);
+  assert.equal((await managerResponse.json()).data.summary.totalProducts, 3);
+
+  const customerResponse = await request(
+    `/api/v1/customer/overview?customerId=${customerTwoId}`,
+    'identity-customer-one',
+  );
+  assert.equal(customerResponse.status, 200);
+  assert.equal(repository.lastCustomerId, customerOneId);
+  assert.equal((await customerResponse.json()).data.summary.totalOrders, 2);
+});

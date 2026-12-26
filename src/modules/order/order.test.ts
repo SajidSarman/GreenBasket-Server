@@ -539,6 +539,53 @@ test('order creation rejects invalid payloads, empty carts, cross-store carts, a
   assert.equal((await unavailableResponse.json()).error.code, 'PRODUCT_NOT_AVAILABLE');
 });
 
+test('order total overflow fails before reserving stock or clearing the cart', async () => {
+  database.reset();
+  database.products.set(productOneId, makeProduct(productOneId, storeOneId, {
+    price: Number.MAX_SAFE_INTEGER,
+    discountPrice: null,
+    stock: Number.MAX_SAFE_INTEGER,
+  }));
+  database.carts.set(customerOneId, [{ productId: productOneId, quantity: 2 }]);
+
+  const response = await request('/api/v1/orders', 'identity-customer-one', {
+    method: 'POST',
+    body: JSON.stringify(createOrderBody('cash_on_delivery')),
+  });
+  assert.equal(response.status, 422);
+  assert.equal((await response.json()).error.code, 'ORDER_TOTAL_OVERFLOW');
+  assert.equal(database.products.get(productOneId)?.stock, Number.MAX_SAFE_INTEGER);
+  assert.equal(database.orders.size, 0);
+  assert.deepEqual(database.carts.get(customerOneId), [
+    { productId: productOneId, quantity: 2 },
+  ]);
+});
+
+test('order stock failure leaves every product and the cart unchanged', async () => {
+  database.reset();
+  database.products.set(productOneId, makeProduct(productOneId, storeOneId, { stock: 5 }));
+  database.products.set(productTwoId, makeProduct(productTwoId, storeOneId, {
+    price: 1000,
+    discountPrice: null,
+    stock: 1,
+  }));
+  database.carts.set(customerOneId, [
+    { productId: productOneId, quantity: 3 },
+    { productId: productTwoId, quantity: 2 },
+  ]);
+
+  const response = await request('/api/v1/orders', 'identity-customer-one', {
+    method: 'POST',
+    body: JSON.stringify(createOrderBody('cash_on_delivery')),
+  });
+  assert.equal(response.status, 422);
+  assert.equal((await response.json()).error.code, 'INSUFFICIENT_STOCK');
+  assert.equal(database.products.get(productOneId)?.stock, 5);
+  assert.equal(database.products.get(productTwoId)?.stock, 1);
+  assert.equal(database.orders.size, 0);
+  assert.equal(database.carts.get(customerOneId)?.length, 2);
+});
+
 test('Stripe orders remain unpaid and cancellation failure preserves order and reserved stock', async () => {
   database.reset();
   stripeGuardCalls = [];

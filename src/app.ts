@@ -55,7 +55,9 @@ export interface AppOptions extends UserRouterOptions {
   cartService?: CartRouterOptions['service'];
   orderService?: OrderRouterOptions['service'];
   paymentService?: PaymentService;
+  paymentRateLimiter?: RateLimiter;
   stripe?: StripeAppConfig;
+  corsOrigins?: string[];
   analyticsRepository?: AnalyticsRouterOptions['repository'];
   adminRepository?: AdminRouterOptions['repository'];
   uploadService?: ImageUploadService;
@@ -92,7 +94,12 @@ export function createApp(options?: AppOptions): express.Express {
         })
       : undefined);
 
-  app.use(cors());
+  const allowedCorsOrigins = options?.corsOrigins ?? (options ? [options.authBaseUrl] : []);
+  app.use(cors({
+    origin: allowedCorsOrigins,
+    methods: ['GET', 'POST', 'PATCH', 'DELETE', 'OPTIONS'],
+    allowedHeaders: ['Authorization', 'Content-Type', 'Stripe-Signature'],
+  }));
   if (paymentService) {
     app.post(
       '/api/v1/webhooks/stripe',
@@ -103,7 +110,7 @@ export function createApp(options?: AppOptions): express.Express {
   app.use(express.json({ limit: '100kb' }));
 
   app.get('/health', (_req, res) => {
-    sendSuccess(res, { status: 'ok' });
+    sendSuccess(res, { status: 'ok', database: 'connected' });
   });
 
   if (options) {
@@ -155,6 +162,9 @@ export function createApp(options?: AppOptions): express.Express {
           ? { findUserBySubject: options.findUserBySubject }
           : {}),
         service: paymentService,
+        ...(options.paymentRateLimiter
+          ? { rateLimiter: options.paymentRateLimiter }
+          : {}),
       }));
     }
     app.use(createAnalyticsRouter({

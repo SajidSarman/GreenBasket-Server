@@ -790,6 +790,8 @@ The response `data` fields are:
 
 The response does not include `paymentStatus`, `paidAt`, or any client-trusted payment state; payment confirmation still comes only from verified Stripe webhooks.
 
+The checkout endpoint is rate limited to **10 checkouts per 60-second window per authenticated customer**. The limit is enforced in memory per server process and returns `429 RATE_LIMITED` with a `Retry-After` header in seconds when exhausted.
+
 The server verifies order ownership and recalculates the payable amount before creating a provider session. Browser-provided amount, currency, discount, payment status, and email are rejected. Stripe Checkout Session `customer_email` is taken only from the authenticated backend user record, never from the request body or JWT email claims.
 
 The server constructs Stripe Checkout return URLs from the existing `BETTER_AUTH_URL` server environment variable, which is also the frontend origin for this application. Configure it as the frontend origin (scheme and host, without a path); production must use HTTPS. Clients cannot supply arbitrary redirect URLs:

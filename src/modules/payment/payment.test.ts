@@ -30,13 +30,17 @@ import type {
   StripeProvider,
   StripeSessionExpirationResult,
 } from './stripe.client.js';
+import { createRateLimiter } from '../../utils/rateLimiter.js';
 
 const customerOneId = 'aaaaaaaaaaaaaaaaaaaaaaaa';
 const customerTwoId = 'bbbbbbbbbbbbbbbbbbbbbbbb';
+const managerId = 'cccccccccccccccccccccccc';
+const adminId = 'dddddddddddddddddddddddd';
 const customerOneEmail = 'customer.one@example.invalid';
 const customerTwoEmail = 'customer.two@example.invalid';
 const storeId = '111111111111111111111111';
 const orderOneId = '444444444444444444444444';
+const orderTwoId = '666666666666666666666666';
 const productOneId = '333333333333333333333333';
 const productTwoId = '555555555555555555555555';
 const webhookSecret = 'whsec_test_secret_for_payment_tests';
@@ -418,6 +422,19 @@ before(async () => {
       role: 'customer',
       status: 'active',
     }],
+    ['identity-manager', {
+      id: managerId,
+      email: 'manager@example.invalid',
+      role: 'manager',
+      status: 'active',
+      storeId,
+    }],
+    ['identity-admin', {
+      id: adminId,
+      email: 'admin@example.invalid',
+      role: 'admin',
+      status: 'active',
+    }],
   ]);
 
   paymentService = createPaymentService({
@@ -485,6 +502,93 @@ test('webhook signature verification accepts valid signatures and rejects tamper
     }),
     StripeSignatureError,
   );
+});
+
+test('checkout requires an active customer and enforces a per-customer rate limit', async () => {
+  repository.reset();
+  stripeProvider.reset();
+  repository.seedOrder();
+
+  const anonymous = await fetch(`${baseUrl}/api/v1/payments/stripe/checkout`, {
+    method: 'POST',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify({ orderId: orderOneId }),
+  });
+  assert.equal(anonymous.status, 401);
+  assert.equal((await anonymous.json()).error.code, 'UNAUTHENTICATED');
+
+  for (const subject of ['identity-manager', 'identity-admin']) {
+    const response = await request('/api/v1/payments/stripe/checkout', subject, {
+      method: 'POST',
+      body: JSON.stringify({ orderId: orderOneId }),
+    });
+    assert.equal(response.status, 403, subject);
+    assert.equal((await response.json()).error.code, 'FORBIDDEN', subject);
+  }
+  assert.equal(stripeProvider.createdRequests.length, 0);
+
+  const limitedApp = createApp({
+    authBaseUrl,
+    findUserBySubject: async (subject) => users.get(subject) ?? null,
+    paymentService,
+    paymentRateLimiter: createRateLimiter({
+      windowMs: 60_000,
+      maxRequests: 2,
+      now: () => 1_000_000,
+    }),
+  });
+  const limitedServer = await new Promise<Server>((resolve) => {
+    const listeningServer = limitedApp.listen(0, () => resolve(listeningServer));
+  });
+  try {
+    const limitedAddress = limitedServer.address();
+    if (!limitedAddress || typeof limitedAddress === 'string') {
+      throw new Error('Limited payment API test server did not bind to a TCP address.');
+    }
+    const limitedUrl = `http://127.0.0.1:${limitedAddress.port}`;
+    const token = await createToken('identity-customer-one');
+    const callCheckout = () => fetch(`${limitedUrl}/api/v1/payments/stripe/checkout`, {
+      method: 'POST',
+      headers: {
+        authorization: `Bearer ${token}`,
+        'content-type': 'application/json',
+      },
+      body: JSON.stringify({ orderId: orderOneId }),
+    });
+
+    assert.equal((await callCheckout()).status, 200);
+    assert.equal((await callCheckout()).status, 200);
+    const blocked = await callCheckout();
+    assert.equal(blocked.status, 429);
+    assert.equal(blocked.headers.get('retry-after'), '60');
+    assert.equal((await blocked.json()).error.code, 'RATE_LIMITED');
+
+    repository.seedOrder(makeOrder({
+      id: orderTwoId,
+      orderNumber: 'GB-2026-ORDERTWO000000000002',
+      customerId: customerTwoId,
+    }));
+    const otherToken = await createToken('identity-customer-two');
+    const otherCustomer = await fetch(`${limitedUrl}/api/v1/payments/stripe/checkout`, {
+      method: 'POST',
+      headers: {
+        authorization: `Bearer ${otherToken}`,
+        'content-type': 'application/json',
+      },
+      body: JSON.stringify({ orderId: orderTwoId }),
+    });
+    assert.equal(otherCustomer.status, 200);
+  } finally {
+    await new Promise<void>((resolve, reject) => {
+      limitedServer.close((error) => {
+        if (error) {
+          reject(error);
+          return;
+        }
+        resolve();
+      });
+    });
+  }
 });
 
 test('checkout creates a Checkout Session only for the server-calculated order amount', async () => {
@@ -680,6 +784,48 @@ test('verified completed event marks order paid and duplicate event is idempoten
   assert.equal((await replay.json()).data.duplicate, false);
   assert.equal(repository.markPaidCalls, 1);
   assert.equal(repository.orders.get(orderOneId)?.paymentStatus, 'paid');
+});
+
+test('completed event ignores mismatched amount, currency, or order metadata', async () => {
+  repository.reset();
+  stripeProvider.reset();
+  repository.seedOrder();
+  await paymentService.createCheckout(customerOneId, orderOneId, customerOneEmail);
+
+  const mismatchedAmount = completedEvent('evt_mismatch_amount', 'cs_test_1');
+  mismatchedAmount.data.object.amount_total = 10999;
+  const amountResponse = await postWebhook(
+    JSON.stringify(mismatchedAmount),
+    signPayload(JSON.stringify(mismatchedAmount)),
+  );
+  assert.equal(amountResponse.status, 200);
+  assert.equal((await amountResponse.json()).data.duplicate, false);
+
+  const mismatchedCurrency = completedEvent('evt_mismatch_currency', 'cs_test_1');
+  mismatchedCurrency.data.object.currency = 'usd';
+  const currencyResponse = await postWebhook(
+    JSON.stringify(mismatchedCurrency),
+    signPayload(JSON.stringify(mismatchedCurrency)),
+  );
+  assert.equal(currencyResponse.status, 200);
+
+  const mismatchedOrder = completedEvent('evt_mismatch_order', 'cs_test_1');
+  mismatchedOrder.data.object.metadata.orderId = '777777777777777777777777';
+  const orderResponse = await postWebhook(
+    JSON.stringify(mismatchedOrder),
+    signPayload(JSON.stringify(mismatchedOrder)),
+  );
+  assert.equal(orderResponse.status, 200);
+
+  assert.equal(repository.orders.get(orderOneId)?.paymentStatus, 'unpaid');
+  assert.equal((await repository.findPaymentByOrderId(orderOneId))?.paymentStatus, 'unpaid');
+  assert.equal(repository.markPaidCalls, 0);
+
+  const validPayload = JSON.stringify(completedEvent('evt_mismatch_valid', 'cs_test_1'));
+  const validResponse = await postWebhook(validPayload, signPayload(validPayload));
+  assert.equal(validResponse.status, 200);
+  assert.equal(repository.orders.get(orderOneId)?.paymentStatus, 'paid');
+  assert.equal(repository.markPaidCalls, 1);
 });
 
 test('verified expired event cancels the unpaid order and restores stock exactly once', async () => {

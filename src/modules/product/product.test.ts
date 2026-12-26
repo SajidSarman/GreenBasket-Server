@@ -499,6 +499,16 @@ test('manager creation ignores no ownership fields, validates category, and uses
 test('manager deletion safely deactivates owned products and rejects unassigned managers', async () => {
   resetProducts();
   const managerToken = await createToken('identity-manager-one');
+  const crossStoreDelete = await fetch(`${baseUrl}/api/v1/manager/products/${otherProductId}`, {
+    method: 'DELETE',
+    headers: { authorization: `Bearer ${managerToken}` },
+  });
+  assert.equal(crossStoreDelete.status, 404);
+  assert.equal(
+    products.find((product) => product._id === otherProductId)?.isActive,
+    true,
+  );
+
   const deleteResponse = await fetch(`${baseUrl}/api/v1/manager/products/${ownProductId}`, {
     method: 'DELETE',
     headers: { authorization: `Bearer ${managerToken}` },
