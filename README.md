@@ -4,6 +4,12 @@ Express + TypeScript + Mongoose API for the GreenBasket grocery marketplace.
 
 The backend owns authentication verification, role and store authorization, catalogue and product management, server-side cart and order pricing, inventory reservation, Stripe Checkout and webhook processing, dashboard analytics, ImgBB image upload proxying, and the Gemini grocery assistant.
 
+## Live API
+https://greenbasket-b14-a10-server.vercel.app/
+
+## Repositories
+- Client: https://github.com/SajidSarman/GreenBasket
+
 ## Requirements
 
 - Node.js 20 or newer (tested with the repository's installed Node.js toolchain)
