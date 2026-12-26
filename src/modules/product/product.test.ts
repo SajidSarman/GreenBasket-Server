@@ -47,7 +47,13 @@ function makeProduct(
   return {
     _id: id,
     storeId,
+    storeName: storeId === managerOneStoreId
+      ? 'GreenBasket Market'
+      : 'Neighborhood Grocer',
     categoryId,
+    categoryName: categoryId === activeCategoryId
+      ? 'Fresh Produce'
+      : 'Inactive Category',
     name: `Product ${id.slice(0, 4)}`,
     slug: `product-${id.slice(0, 4)}`,
     description: 'Fresh grocery product',
@@ -117,7 +123,13 @@ function resetProducts(): void {
       const product: ProductDto = {
         _id: 'ffffffffffffffffffffffff',
         storeId,
+        storeName: storeId === managerOneStoreId
+          ? 'GreenBasket Market'
+          : 'Neighborhood Grocer',
         categoryId: input.categoryId,
+        categoryName: input.categoryId === activeCategoryId
+          ? 'Fresh Produce'
+          : 'Inactive Category',
         name: input.name,
         slug: input.slug,
         description: input.description,
@@ -407,6 +419,8 @@ test('manager product listing and updates are scoped to the authenticated assign
     listBody.data.map((product: ProductDto) => product._id),
     [ownProductId, inactiveProductId],
   );
+  assert.equal(listBody.data[0].storeName, 'GreenBasket Market');
+  assert.equal(listBody.data[0].categoryName, 'Fresh Produce');
 
   const crossStoreUpdate = await fetch(`${baseUrl}/api/v1/manager/products/${otherProductId}`, {
     method: 'PATCH',
@@ -426,8 +440,11 @@ test('manager product listing and updates are scoped to the authenticated assign
     },
     body: JSON.stringify({ stock: 20 }),
   });
+  const ownStoreUpdateBody = await ownStoreUpdate.json();
   assert.equal(ownStoreUpdate.status, 200);
-  assert.equal((await ownStoreUpdate.json()).data.stock, 20);
+  assert.equal(ownStoreUpdateBody.data.stock, 20);
+  assert.equal(ownStoreUpdateBody.data.storeName, 'GreenBasket Market');
+  assert.equal(ownStoreUpdateBody.data.categoryName, 'Fresh Produce');
 });
 
 test('manager product update accepts discountPrice null to remove a discount', async () => {
@@ -494,6 +511,8 @@ test('manager creation ignores no ownership fields, validates category, and uses
   assert.equal(createResponse.status, 201);
   assert.equal(createBody.data.storeId, managerOneStoreId);
   assert.equal(createBody.data.categoryId, activeCategoryId);
+  assert.equal(createBody.data.storeName, 'GreenBasket Market');
+  assert.equal(createBody.data.categoryName, 'Fresh Produce');
 });
 
 test('manager deletion safely deactivates owned products and rejects unassigned managers', async () => {
@@ -513,8 +532,11 @@ test('manager deletion safely deactivates owned products and rejects unassigned 
     method: 'DELETE',
     headers: { authorization: `Bearer ${managerToken}` },
   });
+  const deleteBody = await deleteResponse.json();
   assert.equal(deleteResponse.status, 200);
-  assert.equal((await deleteResponse.json()).data.isActive, false);
+  assert.equal(deleteBody.data.isActive, false);
+  assert.equal(deleteBody.data.storeName, 'GreenBasket Market');
+  assert.equal(deleteBody.data.categoryName, 'Fresh Produce');
   assert.equal(products.some((product) => product._id === ownProductId), true);
 
   const unassignedToken = await createToken('identity-unassigned-manager');

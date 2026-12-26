@@ -234,7 +234,7 @@ Email/password and Google OAuth both use the same flow: Better Auth first authen
 }
 ```
 
-Only `name`, `photoUrl`, and `deliveryAddress` are editable here. Reject other fields, including `email`, `role`, `status`, `authSubject`, and `storeId`. `name` and `photoUrl` retain their existing rules. A pending or disabled user receives `403`; role, status, and manager assignment changes use separate authorized admin workflows.
+Only `name`, `photoUrl`, and `deliveryAddress` are editable here. Reject other fields, including `email`, `role`, `status`, `authSubject`, and `storeId`. `name` and `photoUrl` retain their existing rules. A pending or disabled user receives `403`; role, status, and manager assignment changes use separate authorized admin workflows. Send `"photoUrl": null` to remove the saved photo; the PATCH response returns the updated public profile with `photoUrl` either the saved URL or `null`.
 
 `deliveryAddress` may be set only by an active `customer`; active managers and admins receive `403 FORBIDDEN` when including it in a PATCH request. To set it, provide all five fields with non-empty trimmed strings and no control characters, using the same limits as order delivery details: `recipientName` up to 100 characters, `phone` up to 30, `address` up to 300, `city` up to 100, and `area` up to 100. Unknown or missing delivery-address fields (including `notes`) are rejected with `400 VALIDATION_ERROR`. Send `"deliveryAddress": null` to clear the saved address; the PATCH response returns the updated public profile with `deliveryAddress` either the saved object or `null`.
 
@@ -554,6 +554,8 @@ Create/update allowed fields are an explicit allowlist:
 Creation requires `categoryId`, `name`, `slug`, `description`, `imageUrl`, `unit`, `price`, and `stock`. `discountPrice` and `isActive` are optional; new products default to active. On update, send `"discountPrice": null` to remove an existing discount; the response returns `discountPrice: null` and the customer price reverts to `price`. Updates accept any non-empty subset of the allowlisted fields. The category must exist and be active on creation or when changed. The server ignores or rejects `storeId`, ownership fields, and all client-authoritative role/status fields; it derives `storeId` from the authenticated manager's database-assigned store.
 
 Every manager product query is scoped to the authenticated manager's assigned store.
+
+Manager product list, create, update, and deactivate responses use the same Product response fields as public products, including `storeName` and `categoryName`.
 
 `DELETE /api/v1/manager/products/:id` safely deactivates the owned product (`isActive: false`) rather than deleting it, preserving records that may be referenced by order history.
 

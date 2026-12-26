@@ -6,7 +6,9 @@ import { Product } from './product.model.js';
 export interface ProductDto {
   _id: string;
   storeId: string;
+  storeName: string;
   categoryId: string;
+  categoryName: string;
   name: string;
   slug: string;
   description: string;
@@ -18,10 +20,7 @@ export interface ProductDto {
   isActive: boolean;
 }
 
-export interface PublicProductDto extends ProductDto {
-  storeName: string;
-  categoryName: string;
-}
+export type PublicProductDto = ProductDto;
 
 export interface ProductInput {
   categoryId?: string;
@@ -103,7 +102,7 @@ export class InvalidProductDataError extends Error {
   }
 }
 
-function toProductDto(product: {
+async function toProductDtoWithNames(product: {
   _id: mongoose.Types.ObjectId;
   storeId: mongoose.Types.ObjectId;
   categoryId: mongoose.Types.ObjectId;
@@ -116,11 +115,17 @@ function toProductDto(product: {
   discountPrice?: number | null;
   stock: number;
   isActive: boolean;
-}): ProductDto {
+}): Promise<ProductDto> {
+  const [store, category] = await Promise.all([
+    Store.findById(product.storeId).select('name').lean().exec(),
+    Category.findById(product.categoryId).select('name').lean().exec(),
+  ]);
   return {
     _id: product._id.toString(),
     storeId: product.storeId.toString(),
+    storeName: (store as { name?: string } | null)?.name ?? '',
     categoryId: product.categoryId.toString(),
+    categoryName: (category as { name?: string } | null)?.name ?? '',
     name: product.name,
     slug: product.slug,
     description: product.description,
@@ -205,6 +210,35 @@ const publicProjection = {
   ...productProjection,
   storeName: { $arrayElemAt: ['$_activeStore.name', 0] },
   categoryName: { $arrayElemAt: ['$_activeCategory.name', 0] },
+};
+
+function managerRelationStages(): mongoose.PipelineStage[] {
+  return [
+    {
+      $lookup: {
+        from: Store.collection.name,
+        localField: 'storeId',
+        foreignField: '_id',
+        pipeline: [{ $project: { _id: 1, name: 1 } }],
+        as: '_store',
+      },
+    },
+    {
+      $lookup: {
+        from: Category.collection.name,
+        localField: 'categoryId',
+        foreignField: '_id',
+        pipeline: [{ $project: { _id: 1, name: 1 } }],
+        as: '_category',
+      },
+    },
+  ];
+}
+
+const managerProjection = {
+  ...productProjection,
+  storeName: { $arrayElemAt: ['$_store.name', 0] },
+  categoryName: { $arrayElemAt: ['$_category.name', 0] },
 };
 
 export function buildPublicListPipeline(
@@ -327,7 +361,7 @@ export const productRepository: ProductRepository = {
       storeId: new mongoose.Types.ObjectId(storeId),
       categoryId: new mongoose.Types.ObjectId(input.categoryId),
     });
-    return toProductDto(product);
+    return await toProductDtoWithNames(product);
   },
   async updateForManager(managerId, storeId, id, input) {
     await assertManagerOwnsStore(managerId, storeId);
@@ -361,7 +395,7 @@ export const productRepository: ProductRepository = {
     if (input.stock !== undefined) product.stock = input.stock;
     if (input.isActive !== undefined) product.isActive = input.isActive;
     await product.save();
-    return toProductDto(product);
+    return await toProductDtoWithNames(product);
   },
   async deactivateForManager(managerId, storeId, id) {
     await assertManagerOwnsStore(managerId, storeId);
@@ -370,7 +404,7 @@ export const productRepository: ProductRepository = {
       { $set: { isActive: false } },
       { returnDocument: 'after', runValidators: true },
     ).exec();
-    return product ? toProductDto(product) : null;
+    return product ? await toProductDtoWithNames(product) : null;
   },
 };
 
@@ -378,7 +412,7 @@ function buildManagerListPipeline(
   filter: Record<string, unknown>,
   options: ProductQueryOptions,
 ): mongoose.PipelineStage[] {
-  const pipeline: mongoose.PipelineStage[] = [{ $match: filter }];
+  const pipeline: mongoose.PipelineStage[] = [{ $match: filter }, ...managerRelationStages()];
   const sortsByPrice = options.sort === 'price:asc' || options.sort === 'price:desc';
   if (sortsByPrice) {
     pipeline.push({ $set: { _effectivePrice: { $ifNull: ['$discountPrice', '$price'] } } });
@@ -387,7 +421,7 @@ function buildManagerListPipeline(
     { $sort: getSort(options.sort, '_effectivePrice') },
     { $skip: (options.page - 1) * options.limit },
     { $limit: options.limit },
-    { $project: productProjection },
+    { $project: managerProjection },
   );
   return pipeline;
 }
